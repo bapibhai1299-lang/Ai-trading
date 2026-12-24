@@ -22,7 +22,7 @@ import SupportWidget from './components/SupportWidget.jsx';
 import ToastBanner from './components/ToastBanner.jsx';
 
 function AppShell() {
-  const { authModal } = useFunding();
+  const { authModal, hasStartedOrDeposited } = useFunding();
 
   return (
     <div className="min-h-screen bg-[#07090E] text-white selection:bg-[#00E599]/30 selection:text-[#00E599]">
@@ -39,7 +39,7 @@ function AppShell() {
         <LiveMetricsSection />
         <FaqSection />
         <ContactInquirySection />
-        <OrbitalCtaSection />
+        {!hasStartedOrDeposited && <OrbitalCtaSection />}
       </main>
 
       <Footer />

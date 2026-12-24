@@ -24,8 +24,9 @@ const MINI_BARS = [34, 52, 46, 68, 58, 76, 66, 84, 72, 92, 81, 96];
 
 export default function HeroSection() {
   const {
-    liveBalance,
-    sessionNetAfterFee,
+    totalEquity,
+    activeSessionUnrealizedPnl,
+    hasStartedOrDeposited,
     activePlan,
     botStatus,
     sessionRemainingSec,
@@ -111,7 +112,7 @@ export default function HeroSection() {
                 onClick={() => openDepositModal(activePlan?.deposit || 1000)}
                 className="btn-shimmer group w-full sm:w-auto inline-flex items-center justify-center gap-2 px-7 py-3.5 rounded-full bg-[#00E599] hover:bg-[#19f0a7] text-[#04110C] text-[15px] font-bold shadow-emerald-glow hover:shadow-emerald-glow-lg transition-all active:scale-[0.97]"
               >
-                <span>{liveBalance > 0 ? 'Add Deposit' : 'Deposit & Auto-Start'}</span>
+                <span>{hasStartedOrDeposited ? 'Add Deposit' : 'Deposit & Auto-Start'}</span>
                 <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
               </button>
 
@@ -198,7 +199,7 @@ export default function HeroSection() {
                     <span>{activePlan ? `${activePlan.name} Tier Active` : 'Live Wallet Balance'}</span>
                   </p>
                   <p className="mt-1 font-mono text-[2rem] sm:text-[2.25rem] font-bold text-white tabular-nums tracking-tight leading-none">
-                    ${formatMoney(liveBalance)}
+                    ${formatMoney(totalEquity)}
                   </p>
                 </div>
 
@@ -208,13 +209,13 @@ export default function HeroSection() {
                   </p>
                   <p
                     className={`font-mono text-base sm:text-lg font-bold tabular-nums leading-tight ${
-                      (botStatus === 'running' || botStatus === 'paused') && sessionNetAfterFee < 0
+                      (botStatus === 'running' || botStatus === 'paused') && activeSessionUnrealizedPnl < 0
                         ? 'text-rose-400'
                         : 'text-[#00E599]'
                     }`}
                   >
                     {botStatus === 'running' || botStatus === 'paused'
-                      ? `${sessionNetAfterFee >= 0 ? '+' : '-'}$${formatMoney(Math.abs(sessionNetAfterFee))}`
+                      ? `${activeSessionUnrealizedPnl >= 0 ? '+' : '-'}$${formatMoney(Math.abs(activeSessionUnrealizedPnl))}`
                       : 'SOL 1.07%'}
                   </p>
                 </div>

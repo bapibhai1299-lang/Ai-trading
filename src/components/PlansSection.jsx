@@ -11,13 +11,16 @@ import {
   Headphones,
   Crown
 } from 'lucide-react';
-import { PLANS, formatMoney } from '../data/fundingData.js';
+import { PLANS, formatCountdown, formatMoney } from '../data/fundingData.js';
 import { useFunding } from '../context/FundingContext.jsx';
 
 export default function PlansSection() {
   const {
-    walletBalance,
+    principalBalance,
+    availableToWithdraw,
     activePlan,
+    isBonusOfferActive,
+    bonusRemainingSec,
     openDepositModal,
     openCompareModal,
     openWithdrawModal,
@@ -60,12 +63,46 @@ export default function PlansSection() {
           </button>
         </motion.div>
 
+        {/* One-Time 30-Minute 15% First-Time Login Bonus Banner */}
+        {isBonusOfferActive && (
+          <motion.div
+            initial={{ opacity: 0, y: -12 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="mb-8 rounded-2xl bg-gradient-to-r from-[#00E599]/15 via-[#0F1B2E] to-[#00B8FF]/15 border border-[#00E599]/40 px-5 py-4 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-[0_0_32px_rgba(0,229,153,0.16)]"
+          >
+            <div className="flex items-center gap-3 text-center sm:text-left">
+              <span className="w-10 h-10 rounded-xl bg-[#00E599]/20 border border-[#00E599]/40 text-[#00E599] flex items-center justify-center shrink-0">
+                <Sparkles className="w-5 h-5" />
+              </span>
+              <div>
+                <p className="text-sm sm:text-base font-display font-bold text-white">
+                  First-Login Offer:{' '}
+                  <span className="text-[#00E599]">+15% Extra Bonus</span> on your deposit
+                </p>
+                <p className="text-xs text-coolGray">
+                  One-time verified account offer. Deposit before the timer ends to claim automatically.
+                </p>
+              </div>
+            </div>
+
+            <div className="px-4 py-2 rounded-xl bg-[#070B13] border border-[#00E599]/40 text-center shrink-0">
+              <p className="text-[10px] font-mono uppercase tracking-wider text-coolGray">
+                Expires in
+              </p>
+              <p className="font-mono text-xl font-bold text-[#00E599] tabular-nums leading-tight">
+                {formatCountdown(bonusRemainingSec)}
+              </p>
+            </div>
+          </motion.div>
+        )}
+
         {/* 5-Column Tier Plan Cards (Desktop 5 cols, Tablet 3, Mobile horizontal/stacked) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
           {PLANS.map((plan, idx) => {
             const isCurrent = activePlan?.id === plan.id;
-            const isUnlocked = walletBalance >= plan.deposit;
+            const isUnlocked = principalBalance >= plan.deposit;
             const isRecommended = plan.id === 'private';
+            const bonusAmt = Math.round(plan.deposit * 0.15);
 
             return (
               <motion.div
@@ -113,6 +150,12 @@ export default function PlansSection() {
                     ${plan.deposit.toLocaleString('en-US')}
                   </p>
                   <p className="mt-1.5 text-xs text-coolGray">deposited</p>
+                  {isBonusOfferActive && (
+                    <div className="mt-2.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#00E599]/15 border border-[#00E599]/40 font-mono text-[10.5px] font-bold text-[#00E599]">
+                      <Sparkles className="w-3 h-3" />
+                      <span>+15% Extra Bonus (+${bonusAmt.toLocaleString('en-US')})</span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Primary CTA Button */}
@@ -191,9 +234,9 @@ export default function PlansSection() {
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            {walletBalance > 0 && (
+            {availableToWithdraw > 0 && (
               <span className="font-mono text-xs text-coolGray">
-                Balance: <strong className="text-[#00E599]">${formatMoney(walletBalance)}</strong>
+                Available: <strong className="text-[#00E599]">${formatMoney(availableToWithdraw)}</strong>
               </span>
             )}
             <button
@@ -207,7 +250,7 @@ export default function PlansSection() {
         </div>
 
         <p className="mt-3 text-center text-[11px] font-mono text-coolGray/75">
-          Crypto-only deposits &amp; withdrawals · Real-time UTC-locked session and cooldown timers persisted locally.
+          Crypto-only deposits &amp; withdrawals · Server-anchored UTC session and cooldown timers.
         </p>
       </div>
     </section>

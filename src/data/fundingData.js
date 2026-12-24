@@ -357,20 +357,20 @@ export const INFO_DOCS = {
     bullets: [
       'Crypto-only deposits and withdrawals across supported networks',
       'Tier perks scale from Core through Sovereign automatically by balance',
-      'Local session state can be cleared via Reset Account when idle'
+      'Balances and session history are protected by an immutable double-entry ledger'
     ]
   },
   privacy: {
     title: 'Privacy Policy',
     badge: 'Legal',
     body: [
-      'Your privacy is protected by default. Account details, balances, active tier, and bot logs are stored locally via browser storage and are never sold to third-party advertising networks.',
-      'Clearing browser storage or using Reset Account removes all saved local session records.'
+      'Your privacy is protected by default. Account details, balances, active tier, and bot logs are stored securely and never sold to third-party advertising networks.',
+      'Request account deletion through the inquiry form anytime.'
     ],
     bullets: [
       'No personal data sold or shared with advertisers',
       'Zero third-party ad tracking pixels',
-      'Direct local storage control via Reset Account'
+      'Row-level security isolates every user account'
     ]
   },
   risk: {
@@ -395,7 +395,7 @@ export const INFO_DOCS = {
     bullets: [
       'Strict functional storage only (no advertising trackers)',
       'Automatically synced whenever balance, plan, or session changes',
-      'Removable anytime with Reset Account'
+      'Scoped per authenticated account for strict privacy'
     ]
   },
   aml: {
@@ -483,8 +483,7 @@ export const FOOTER_COLUMNS = [
       { label: 'FAQ', type: 'scroll', target: '#faq' },
       { label: 'Send inquiry', type: 'scroll', target: '#contact' },
       { label: 'Compare plans', type: 'compare', target: null },
-      { label: 'Community & support', type: 'info', target: 'community' },
-      { label: 'Reset account', type: 'reset', target: null }
+      { label: 'Community & support', type: 'info', target: 'community' }
     ]
   },
   {

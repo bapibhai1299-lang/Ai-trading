@@ -5,11 +5,12 @@ import {
   Play,
   ArrowUpRight,
   Wallet,
-  RotateCcw,
   ShieldAlert,
   Lock,
   Sparkles,
-  Plus
+  Plus,
+  CheckCircle2,
+  X
 } from 'lucide-react';
 import { useFunding } from '../context/FundingContext.jsx';
 import { formatCountdown, formatMoney } from '../data/fundingData.js';
@@ -24,9 +25,15 @@ const STATUS_META = {
 
 export default function BotRunnerSection() {
   const {
-    walletBalance,
-    liveBalance,
-    sessionNetAfterFee,
+    principalBalance,
+    realizedProfitBalance,
+    bonusBalance,
+    availableToWithdraw,
+    totalEquity,
+    activeSessionUnrealizedPnl,
+    hasStartedOrDeposited,
+    thanksBannerDismissed,
+    dismissThanksBanner,
     activePlan,
     botStatus,
     sessionRemainingSec,
@@ -35,14 +42,12 @@ export default function BotRunnerSection() {
     sessionTrades,
     cooldownRemainingSec,
     sessionsUsedToday,
-    realizedProfit,
     activityLogs,
     openDepositModal,
     openWithdrawModal,
     startNewSession,
     pauseBot,
-    resumeBot,
-    resetAccount
+    resumeBot
   } = useFunding();
 
   const meta = STATUS_META[botStatus] || STATUS_META.idle;
@@ -93,8 +98,8 @@ export default function BotRunnerSection() {
               Deposit opens the plan. Bot runs the session.
             </h2>
             <p className="mt-3 text-coolGray max-w-2xl text-[15px] sm:text-base">
-              Real-time execution state anchored to UTC epoch timestamps and persisted in your
-              browser. Pause, resume, inspect live telemetry, and withdraw crypto between sessions.
+              Real-time execution state synced with your double-entry ledger and server-anchored
+              UTC timers. Pause, resume, inspect live telemetry, and withdraw crypto between sessions.
             </p>
           </div>
 
@@ -102,21 +107,46 @@ export default function BotRunnerSection() {
             <button
               type="button"
               onClick={() => openDepositModal(activePlan?.deposit || 1000)}
-              className="btn-shimmer inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-[#00E599] text-[#04110C] text-xs font-bold shadow-[0_0_20px_rgba(0,229,153,0.3)]"
+              className="btn-shimmer inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-[#00E599] text-[#04110C] text-xs font-bold shadow-[0_0_20px_rgba(0,229,153,0.3)]"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>{walletBalance > 0 ? 'Add Deposit' : 'Deposit to Start'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={resetAccount}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-[#0F1420] border border-white/10 hover:border-white/25 text-xs font-mono text-coolGray hover:text-white transition-colors"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset Account</span>
+              <span>{hasStartedOrDeposited ? 'Add Deposit' : 'Deposit to Start'}</span>
             </button>
           </div>
         </motion.div>
+
+        {/* Post-Deposit / Active Confirmation Banner */}
+        <AnimatePresence>
+          {hasStartedOrDeposited && !thanksBannerDismissed && (
+            <motion.div
+              initial={{ opacity: 0, y: -10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, height: 0 }}
+              className="mb-6 flex items-center justify-between gap-3 rounded-2xl bg-[#00E599]/10 border border-[#00E599]/35 px-5 py-3.5"
+            >
+              <div className="flex items-center gap-3">
+                <span className="w-8 h-8 rounded-full bg-[#00E599]/20 text-[#00E599] flex items-center justify-center shrink-0">
+                  <CheckCircle2 className="w-4 h-4" />
+                </span>
+                <div>
+                  <p className="text-sm font-bold text-white">Thanks for starting</p>
+                  <p className="text-xs text-coolGray">
+                    Your {activePlan?.name || 'Funding ai'} tier is active. Principal, realized
+                    profit, and live equity are synced below.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={dismissThanksBanner}
+                className="p-1.5 rounded-full text-coolGray hover:text-white hover:bg-white/10 transition-colors shrink-0"
+                aria-label="Dismiss banner"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Cabinet Glass Window */}
         <motion.div
@@ -202,33 +232,34 @@ export default function BotRunnerSection() {
                 {/* Main Balance & Session P&L */}
                 <div className="text-center sm:text-left min-w-0">
                   <p className="text-[11px] font-mono uppercase tracking-wider text-coolGray">
-                    {botStatus === 'running' || botStatus === 'paused' ? 'Live Equity (after fee)' : 'Wallet Balance'}
+                    {botStatus === 'running' || botStatus === 'paused' ? 'Total Equity (Live)' : 'Wallet Balance'}
                   </p>
                   <p className="mt-1 font-mono text-[2.3rem] sm:text-[2.65rem] font-bold text-white tabular-nums tracking-tight leading-none">
-                    ${formatMoney(liveBalance)}
+                    ${formatMoney(totalEquity)}
                   </p>
                   <div className="mt-3 flex flex-wrap items-center justify-center sm:justify-start gap-x-4 gap-y-1 text-xs font-mono text-coolGray">
-                    {(botStatus === 'running' || botStatus === 'paused') ? (
+                    <span>
+                      Principal: <strong className="text-white">${formatMoney(principalBalance)}</strong>
+                    </span>
+                    <span>
+                      Realized:{' '}
+                      <strong className={realizedProfitBalance >= 0 ? 'text-[#00E599]' : 'text-rose-400'}>
+                        +${formatMoney(realizedProfitBalance)}
+                      </strong>
+                    </span>
+                    {bonusBalance > 0 && (
                       <span>
-                        Session net:{' '}
-                        <strong className={sessionNetAfterFee >= 0 ? 'text-[#00E599]' : 'text-rose-400'}>
-                          {sessionNetAfterFee >= 0 ? '+' : '-'}${formatMoney(Math.abs(sessionNetAfterFee))}
-                        </strong>
+                        Bonus: <strong className="text-[#00B8FF]">+${formatMoney(bonusBalance)}</strong>
                       </span>
-                    ) : (
+                    )}
+                    {(botStatus === 'running' || botStatus === 'paused') && (
                       <span>
-                        Realized:{' '}
-                        <strong className={realizedProfit >= 0 ? 'text-[#00E599]' : 'text-rose-400'}>
-                          {realizedProfit >= 0 ? '+' : '-'}${formatMoney(Math.abs(realizedProfit))}
+                        Open net:{' '}
+                        <strong className={activeSessionUnrealizedPnl >= 0 ? 'text-[#00E599]' : 'text-rose-400'}>
+                          {activeSessionUnrealizedPnl >= 0 ? '+' : '-'}${formatMoney(Math.abs(activeSessionUnrealizedPnl))}
                         </strong>
                       </span>
                     )}
-                    <span>
-                      Principal: <strong className="text-white">${formatMoney(walletBalance)}</strong>
-                    </span>
-                    <span>
-                      Fills: <strong className="text-white">{sessionTrades}</strong>
-                    </span>
                   </div>
                 </div>
               </div>
@@ -236,15 +267,9 @@ export default function BotRunnerSection() {
               {/* 4-cell Stat Strip */}
               <div className="mt-7 grid grid-cols-2 sm:grid-cols-4 gap-px rounded-2xl overflow-hidden border border-white/[0.08] bg-white/[0.08]">
                 <div className="bg-[#0A0F1A] px-3.5 py-3">
-                  <p className="text-[10.5px] font-mono text-coolGray">Gross P&amp;L</p>
-                  <p
-                    className={`mt-0.5 text-sm font-mono font-bold tabular-nums ${
-                      sessionPnl > 0 ? 'text-[#00E599]' : sessionPnl < 0 ? 'text-rose-400' : 'text-white'
-                    }`}
-                  >
-                    {botStatus === 'running' || botStatus === 'paused'
-                      ? `${sessionPnl >= 0 ? '+' : '-'}$${formatMoney(Math.abs(sessionPnl))}`
-                      : '—'}
+                  <p className="text-[10.5px] font-mono text-coolGray">Withdrawable</p>
+                  <p className="mt-0.5 text-sm font-mono font-bold text-white tabular-nums">
+                    ${formatMoney(availableToWithdraw)}
                   </p>
                 </div>
                 <div className="bg-[#0A0F1A] px-3.5 py-3">

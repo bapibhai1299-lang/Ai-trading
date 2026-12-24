@@ -16,9 +16,12 @@ const NAV_ITEMS = [
 
 export default function Navbar() {
   const {
-    walletBalance,
-    liveBalance,
-    sessionNetAfterFee,
+    principalBalance,
+    realizedProfitBalance,
+    totalEquity,
+    activeSessionUnrealizedPnl,
+    isVerifiedUser,
+    unverifiedEmail,
     lastTick,
     activePlan,
     botStatus,
@@ -76,7 +79,7 @@ export default function Navbar() {
     }
   };
 
-  const hasFunds = walletBalance > 0 || liveBalance > 0;
+  const hasFunds = isVerifiedUser && (principalBalance > 0 || realizedProfitBalance > 0 || totalEquity > 0);
   const isSessionLive = botStatus === 'running' || botStatus === 'paused';
 
   const pillBorderClass =
@@ -130,10 +133,10 @@ export default function Navbar() {
                   className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-full border text-xs font-mono text-white transition-all duration-300 ${pillBorderClass}`}
                   title={
                     isSessionLive
-                      ? `Live equity = $${formatMoney(walletBalance)} principal ${
-                          sessionNetAfterFee >= 0 ? '+' : '-'
-                        }$${formatMoney(Math.abs(sessionNetAfterFee))} session net after fee`
-                      : 'View wallet & withdraw between sessions'
+                      ? `Total equity = $${formatMoney(principalBalance)} principal + $${formatMoney(realizedProfitBalance)} realized profit ${
+                          activeSessionUnrealizedPnl >= 0 ? '+' : '-'
+                        }$${formatMoney(Math.abs(activeSessionUnrealizedPnl))} open net`
+                      : `Principal: $${formatMoney(principalBalance)} · Realized Profit: $${formatMoney(realizedProfitBalance)}`
                   }
                 >
                   <Wallet
@@ -150,16 +153,16 @@ export default function Navbar() {
                         : 'text-white'
                     }`}
                   >
-                    ${formatMoney(liveBalance)}
+                    ${formatMoney(totalEquity)}
                   </span>
-                  {isSessionLive && sessionNetAfterFee !== 0 && (
+                  {isSessionLive && activeSessionUnrealizedPnl !== 0 && (
                     <span
                       className={`text-[10.5px] font-semibold tabular-nums ${
-                        sessionNetAfterFee >= 0 ? 'text-[#00E599]' : 'text-rose-400'
+                        activeSessionUnrealizedPnl >= 0 ? 'text-[#00E599]' : 'text-rose-400'
                       }`}
                     >
-                      {sessionNetAfterFee >= 0 ? '+' : '-'}$
-                      {formatMoney(Math.abs(sessionNetAfterFee))}
+                      {activeSessionUnrealizedPnl >= 0 ? '+' : '-'}$
+                      {formatMoney(Math.abs(activeSessionUnrealizedPnl))}
                     </span>
                   )}
                   <span
@@ -174,7 +177,15 @@ export default function Navbar() {
                 </button>
               )}
 
-              {user ? (
+              {user && !isVerifiedUser ? (
+                <button
+                  type="button"
+                  onClick={() => openAuthModal('verify')}
+                  className="px-4 py-2 text-[13px] font-semibold text-amber-300 rounded-full border border-amber-400/40 bg-amber-400/10 hover:bg-amber-400/20 transition-all"
+                >
+                  Verify Email
+                </button>
+              ) : user && isVerifiedUser ? (
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -229,7 +240,7 @@ export default function Navbar() {
                   aria-label="Live wallet equity"
                 >
                   <span className={flashDir === 'down' ? 'text-rose-300' : 'text-[#00E599]'}>
-                    ${formatMoney(liveBalance)}
+                    ${formatMoney(totalEquity)}
                   </span>
                 </button>
               )}
@@ -304,12 +315,23 @@ export default function Navbar() {
                 >
                   <span>{isSessionLive ? 'Live Equity (incl. net P&L)' : 'Wallet Balance'}</span>
                   <span className="text-[#00E599] font-bold tabular-nums">
-                    ${formatMoney(liveBalance)}
+                    ${formatMoney(totalEquity)}
                   </span>
                 </button>
               )}
 
-              {user ? (
+              {user && !isVerifiedUser ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    openAuthModal('verify');
+                  }}
+                  className="w-full py-3.5 rounded-full border border-amber-400/40 bg-amber-400/10 text-amber-300 font-semibold text-sm"
+                >
+                  Verify Email ({unverifiedEmail || user.email})
+                </button>
+              ) : user && isVerifiedUser ? (
                 <div className="flex items-center justify-between px-4 py-3 rounded-2xl bg-[#0F1420] border border-[#00E599]/30">
                   <div className="flex items-center gap-3 min-w-0">
                     <span className="w-8 h-8 rounded-full bg-gradient-to-br from-[#00E599] to-[#00B8FF] text-[#07090E] text-sm font-bold flex items-center justify-center shrink-0">

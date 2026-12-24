@@ -17,11 +17,14 @@ export default function WithdrawModal() {
   const {
     withdrawModalOpen,
     closeWithdrawModal,
-    walletBalance,
+    principalBalance,
+    realizedProfitBalance,
+    bonusBalance,
+    availableToWithdraw,
     activePlan,
     botStatus,
     sessionRemainingSec,
-    transactions,
+    ledgerEntries,
     user,
     pauseBot,
     withdrawFunds,
@@ -32,15 +35,17 @@ export default function WithdrawModal() {
   const [contactEmail, setContactEmail] = useState('');
   const [networkId, setNetworkId] = useState(CRYPTO_NETWORKS[0].id);
   const [destination, setDestination] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [doneInfo, setDoneInfo] = useState(null);
 
   useEffect(() => {
     if (withdrawModalOpen) {
-      setAmountInput(walletBalance > 0 ? String(walletBalance) : '');
+      setAmountInput(availableToWithdraw > 0 ? String(availableToWithdraw) : '');
       setContactEmail(user?.email || '');
       setNetworkId(CRYPTO_NETWORKS[0].id);
       setDoneInfo(null);
+      setSubmitting(false);
       setError('');
       document.body.style.overflow = 'hidden';
     } else {
@@ -49,30 +54,42 @@ export default function WithdrawModal() {
     return () => {
       document.body.style.overflow = '';
     };
-  }, [withdrawModalOpen, walletBalance, user?.email]);
+  }, [withdrawModalOpen, availableToWithdraw, user?.email]);
 
   const isLocked = botStatus === 'running';
   const numericAmount = Number(amountInput) || 0;
+  const previewFromProfit = Number(Math.min(Math.max(0, numericAmount), realizedProfitBalance).toFixed(2));
+  const previewFromPrincipal = Number(Math.max(0, numericAmount - previewFromProfit).toFixed(2));
   const selectedNetwork =
     CRYPTO_NETWORKS.find((n) => n.id === networkId) || CRYPTO_NETWORKS[0];
 
   const setPercent = (pct) => {
-    const val = Number(((walletBalance * pct) / 100).toFixed(2));
+    const val = Number(((availableToWithdraw * pct) / 100).toFixed(2));
     setAmountInput(String(val));
     setError('');
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (isLocked) return;
-    if (numericAmount <= 0 || numericAmount > walletBalance) {
+    if (numericAmount <= 0 || numericAmount > availableToWithdraw) {
       setError('Enter an amount up to your available balance.');
       return;
     }
-    const ok = withdrawFunds(numericAmount, selectedNetwork.label, destination.trim(), contactEmail);
-    if (ok) {
-      setDoneInfo({ amount: numericAmount, network: selectedNetwork.label });
+    setError('');
+    setSubmitting(true);
+    const res = await withdrawFunds(numericAmount, selectedNetwork.label, destination.trim(), contactEmail);
+    setSubmitting(false);
+    if (res?.ok) {
+      setDoneInfo({
+        amount: numericAmount,
+        network: selectedNetwork.label,
+        fromProfit: res.fromProfit || 0,
+        fromPrincipal: res.fromPrincipal || 0
+      });
       setDestination('');
+    } else if (res?.error) {
+      setError(res.error);
     }
   };
 
@@ -115,10 +132,23 @@ export default function WithdrawModal() {
                   Withdraw crypto
                 </h3>
                 <p className="mt-1 text-xs text-coolGray">
-                  Available principal:{' '}
-                  <strong className="text-[#00E599] font-mono">${formatMoney(walletBalance)}</strong>
+                  Available to withdraw:{' '}
+                  <strong className="text-[#00E599] font-mono">${formatMoney(availableToWithdraw)}</strong>
                   {activePlan ? ` · Current tier: ${activePlan.name}` : ''}
                 </p>
+                <div className="mt-2.5 flex flex-wrap gap-2 text-[11px] font-mono">
+                  <span className="px-2.5 py-1 rounded-lg bg-[#070B13] border border-white/[0.07] text-coolGray">
+                    Principal: <strong className="text-white">${formatMoney(principalBalance)}</strong>
+                  </span>
+                  <span className="px-2.5 py-1 rounded-lg bg-[#070B13] border border-white/[0.07] text-coolGray">
+                    Realized Profit: <strong className="text-[#00E599]">+${formatMoney(realizedProfitBalance)}</strong>
+                  </span>
+                  {bonusBalance > 0 && (
+                    <span className="px-2.5 py-1 rounded-lg bg-[#070B13] border border-white/[0.07] text-coolGray">
+                      Bonus: <strong className="text-[#00B8FF]">+${formatMoney(bonusBalance)}</strong>
+                    </span>
+                  )}
+                </div>
               </div>
 
               {isLocked ? (
@@ -150,7 +180,7 @@ export default function WithdrawModal() {
                     </button>
                   </div>
                 </div>
-              ) : walletBalance <= 0 && !doneInfo ? (
+              ) : availableToWithdraw <= 0 && !doneInfo ? (
                 <div className="rounded-2xl bg-[#070B13] border border-white/[0.08] p-6 text-center space-y-4">
                   <Wallet className="w-10 h-10 text-coolGray mx-auto" />
                   <p className="text-sm text-coolGray">
@@ -176,8 +206,11 @@ export default function WithdrawModal() {
                   </h4>
                   <p className="text-sm text-coolGray">
                     <strong className="text-white">${formatMoney(doneInfo.amount)}</strong> sent
-                    via {doneInfo.network}. Remaining balance:{' '}
-                    <strong className="text-[#00E599] font-mono">${formatMoney(walletBalance)}</strong>.
+                    via {doneInfo.network}. Deducted{' '}
+                    <span className="text-[#00E599] font-mono">${formatMoney(doneInfo.fromProfit)}</span> profit &amp;{' '}
+                    <span className="text-white font-mono">${formatMoney(doneInfo.fromPrincipal)}</span> principal.
+                    Remaining available:{' '}
+                    <strong className="text-[#00E599] font-mono">${formatMoney(availableToWithdraw)}</strong>.
                   </p>
                   <button
                     type="button"
@@ -209,7 +242,7 @@ export default function WithdrawModal() {
                       type="number"
                       step="0.01"
                       min="1"
-                      max={walletBalance}
+                      max={availableToWithdraw}
                       value={amountInput}
                       onChange={(e) => {
                         setAmountInput(e.target.value);
@@ -217,6 +250,13 @@ export default function WithdrawModal() {
                       }}
                       className="w-full px-4 py-3 rounded-xl bg-[#070B13] border border-white/15 focus:border-[#00B8FF] font-mono text-lg font-bold text-white outline-none"
                     />
+                    {numericAmount > 0 && numericAmount <= availableToWithdraw && (
+                      <p className="mt-1.5 text-[11px] font-mono text-coolGray">
+                        Ledger order: deducts{' '}
+                        <strong className="text-[#00E599]">${formatMoney(previewFromProfit)}</strong> from Realized Profit,{' '}
+                        <strong className="text-white">${formatMoney(previewFromPrincipal)}</strong> from Principal.
+                      </p>
+                    )}
                     {error && <p className="mt-1 text-xs font-mono text-rose-400">{error}</p>}
                   </div>
 
@@ -286,37 +326,41 @@ export default function WithdrawModal() {
 
                   <button
                     type="submit"
-                    className="btn-shimmer w-full flex items-center justify-center gap-2 py-3.5 rounded-full bg-[#00E599] hover:bg-[#19f0a7] text-[#04110C] font-bold text-sm shadow-emerald-glow"
+                    disabled={submitting}
+                    className="btn-shimmer w-full flex items-center justify-center gap-2 py-3.5 rounded-full bg-[#00E599] hover:bg-[#19f0a7] disabled:opacity-60 text-[#04110C] font-bold text-sm shadow-emerald-glow"
                   >
-                    <span>Confirm Crypto Withdrawal</span>
+                    <span>{submitting ? 'Processing...' : 'Confirm Crypto Withdrawal'}</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </form>
               )}
 
-              {/* Recent Ledger */}
-              {transactions.length > 0 && (
+              {/* Recent Ledger Entries */}
+              {ledgerEntries?.length > 0 && (
                 <div className="pt-4 border-t border-white/[0.08]">
                   <p className="text-[11px] font-mono uppercase tracking-wider text-coolGray flex items-center gap-1.5 mb-2.5">
                     <History className="w-3.5 h-3.5" />
-                    Recent Activity
+                    Double-Entry Ledger
                   </p>
-                  <div className="space-y-1.5 max-h-[140px] overflow-y-auto pr-1">
-                    {transactions.slice(0, 6).map((tx) => (
+                  <div className="space-y-1.5 max-h-[150px] overflow-y-auto pr-1">
+                    {ledgerEntries.slice(0, 8).map((entry) => (
                       <div
-                        key={tx.id}
+                        key={entry.id}
                         className="flex items-center justify-between text-xs font-mono px-3 py-2 rounded-lg bg-[#070B13] border border-white/[0.05]"
                       >
                         <div className="truncate pr-2">
-                          <span className="text-white capitalize">{tx.type}</span>
-                          <span className="text-coolGray"> · {tx.method}</span>
+                          <span className="text-white capitalize">
+                            {String(entry.entry_type || '').replace(/_/g, ' ')}
+                          </span>
+                          <span className="text-coolGray"> · {entry.bucket}</span>
                         </div>
                         <span
                           className={`font-bold shrink-0 ${
-                            tx.amount >= 0 ? 'text-[#00E599]' : 'text-rose-400'
+                            Number(entry.signed_amount) >= 0 ? 'text-[#00E599]' : 'text-rose-400'
                           }`}
                         >
-                          {tx.amount >= 0 ? '+' : '-'}${formatMoney(Math.abs(tx.amount))}
+                          {Number(entry.signed_amount) >= 0 ? '+' : '-'}$
+                          {formatMoney(Math.abs(Number(entry.signed_amount)))}
                         </span>
                       </div>
                     ))}

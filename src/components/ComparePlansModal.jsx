@@ -9,7 +9,8 @@ export default function ComparePlansModal() {
     compareModalOpen,
     closeCompareModal,
     openDepositModal,
-    activePlan
+    activePlan,
+    isBonusOfferActive
   } = useFunding();
 
   useEffect(() => {
@@ -90,6 +91,11 @@ export default function ComparePlansModal() {
                           <p className="font-mono text-xs text-coolGray">
                             ${p.deposit.toLocaleString('en-US')}
                           </p>
+                          {isBonusOfferActive && (
+                            <p className="mt-0.5 font-mono text-[10px] font-bold text-[#00E599]">
+                              +15% Extra Bonus
+                            </p>
+                          )}
                         </th>
                       );
                     })}

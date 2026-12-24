@@ -16,43 +16,30 @@ import {
 } from '../data/fundingData.js';
 import {
   supabase,
-  recordBotSessionStart,
-  recordBotSessionUpdate,
-  recordDepositRequest,
-  recordWithdrawalRequest
+  isEmailVerifiedUser,
+  fetchWalletSnapshot,
+  initFirstLoginBonusRpc,
+  depositWithBonusRpc,
+  startBotSessionRpc,
+  pauseBotSessionRpc,
+  resumeBotSessionRpc,
+  completeBotSessionRpc,
+  requestWithdrawalRpc,
+  syncRunningSessionSnapshot
 } from '../lib/supabase.js';
 
-const STORAGE_KEY = 'funding_ai_state_v2';
 const MAX_SERIES_POINTS = 120;
-
-const DEFAULT_PERSISTED = {
-  walletBalance: 0, // Settled principal + settled past profits - withdrawals
-  activePlanId: null,
-  botStatus: 'idle', // 'idle' | 'running' | 'paused' | 'cooldown'
-  sessionEndTimestamp: null, // UTC epoch ms when running session ends
-  cooldownEndTimestamp: null, // UTC epoch ms when cooldown ends
-  sessionRemainingSec: 0, // Derived from sessionEndTimestamp when running, saved when paused
-  sessionDurationSec: 0,
-  activeSessionKey: null,
-  sessionPnl: 0, // Gross P&L of the active/paused session
-  sessionTrades: 0,
-  sessionSeries: [], // Chart points (max 120) preserved after completion until next run
-  lastSessionMeta: null, // Snapshot metadata after completion
-  cooldownRemainingSec: 0, // Derived from cooldownEndTimestamp
-  sessionsUsedToday: 0,
-  realizedProfit: 0,
-  activityLogs: INITIAL_ACTIVITY_LOGS,
-  transactions: [],
-  user: null
-};
-
-function calcRemainingFromEpoch(endTimestamp) {
-  if (!endTimestamp || !Number.isFinite(endTimestamp)) return 0;
-  return Math.max(0, Math.ceil((endTimestamp - Date.now()) / 1000));
-}
+const BONUS_DURATION_MS = 30 * 60 * 1000;
+const BONUS_RATE = 0.15;
 
 function nowTime() {
   return new Date().toTimeString().slice(0, 8);
+}
+
+function calcRemainingFromEpoch(endMs, serverOffsetMs = 0) {
+  if (!endMs || !Number.isFinite(endMs)) return 0;
+  const approxServerNow = Date.now() + serverOffsetMs;
+  return Math.max(0, Math.ceil((endMs - approxServerNow) / 1000));
 }
 
 function parseSpreadPct(str) {
@@ -80,22 +67,17 @@ function buildAnchorPoint(durationSec) {
   };
 }
 
-function computeSeriesMeta(series, durationSec, remainingSec, feePct, planName) {
+function computeSeriesMeta(series, durationSec, feePct, planName) {
   const fills = (series || []).filter((pt) => !pt.isAnchor);
   const totalFills = fills.length;
   const winCount = fills.filter((pt) => pt.tradePnl >= 0).length;
-  const worstTrade = totalFills
-    ? Math.min(...fills.map((pt) => pt.tradePnl))
-    : 0;
+  const worstTrade = totalFills ? Math.min(...fills.map((pt) => pt.tradePnl)) : 0;
   const avgSpread = totalFills
-    ? Number(
-        (fills.reduce((sum, pt) => sum + (pt.spreadPct || 0), 0) / totalFills).toFixed(2)
-      )
+    ? Number((fills.reduce((sum, pt) => sum + (pt.spreadPct || 0), 0) / totalFills).toFixed(2))
     : 0;
   const grossPnl = totalFills ? fills[fills.length - 1].cumulativePnl : 0;
   const fee = grossPnl > 0 ? Number(((grossPnl * feePct) / 100).toFixed(2)) : 0;
   const netPnl = Number((grossPnl - fee).toFixed(2));
-  const elapsedSec = Math.max(0, (durationSec || 0) - (remainingSec || 0));
 
   return {
     totalFills,
@@ -105,7 +87,7 @@ function computeSeriesMeta(series, durationSec, remainingSec, feePct, planName) 
     grossPnl: Number(grossPnl.toFixed(2)),
     fee,
     netPnl,
-    elapsedSec,
+    elapsedSec: durationSec || 0,
     durationSec: durationSec || 0,
     planName: planName || 'Core',
     feePct: feePct || 0,
@@ -113,40 +95,190 @@ function computeSeriesMeta(series, durationSec, remainingSec, feePct, planName) 
   };
 }
 
-function settleSessionState(prev) {
-  const plan = getPlanById(prev.activePlanId) || getPlanForBalance(prev.walletBalance);
+function formatUserObject(authUser) {
+  if (!authUser) return null;
+  const metaName = authUser.user_metadata?.full_name || '';
+  const fallback = (authUser.email || '').split('@')[0].replace(/[._-]/g, ' ');
+  const displayName = (metaName || fallback || 'Trader').trim();
+  return {
+    id: authUser.id,
+    name: displayName.charAt(0).toUpperCase() + displayName.slice(1),
+    email: authUser.email || '',
+    emailConfirmedAt: authUser.email_confirmed_at || authUser.confirmed_at || null,
+    isVerified: isEmailVerifiedUser(authUser)
+  };
+}
+
+function createEmptyLedgerState() {
+  return {
+    principalBalance: 0,
+    realizedProfitBalance: 0,
+    bonusBalance: 0,
+    activePlanId: null,
+    confirmedDepositsCount: 0,
+    completedSessionsCount: 0,
+    sessionsUsedToday: 0,
+    botStatus: 'idle', // 'idle' | 'running' | 'paused' | 'cooldown'
+    activeSessionKey: null,
+    sessionEndTimestamp: null,
+    cooldownEndTimestamp: null,
+    sessionRemainingSec: 0,
+    sessionDurationSec: 0,
+    sessionPnl: 0, // Gross unrealized P&L for the current session
+    sessionTrades: 0,
+    sessionSeries: [],
+    lastSessionMeta: null,
+    cooldownRemainingSec: 0,
+    activityLogs: INITIAL_ACTIVITY_LOGS,
+    ledgerEntries: [],
+    firstLoginAt: null,
+    bonusOfferSeenAt: null,
+    bonusExpiresAt: null,
+    firstLoginBonusClaimedAt: null,
+    thanksBannerDismissed: false
+  };
+}
+
+function userCacheKey(userId) {
+  return `funding_ai_ui_cache_v3_${userId}`;
+}
+
+function loadUserCache(userId) {
+  if (!userId) return null;
+  try {
+    const raw = window.localStorage.getItem(userCacheKey(userId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return {
+      ...createEmptyLedgerState(),
+      ...parsed,
+      sessionSeries: Array.isArray(parsed.sessionSeries)
+        ? parsed.sessionSeries.slice(-MAX_SERIES_POINTS)
+        : [],
+      activityLogs:
+        Array.isArray(parsed.activityLogs) && parsed.activityLogs.length
+          ? parsed.activityLogs.slice(0, 40)
+          : INITIAL_ACTIVITY_LOGS,
+      ledgerEntries: Array.isArray(parsed.ledgerEntries)
+        ? parsed.ledgerEntries.slice(0, 40)
+        : []
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveUserCache(userId, ledgerState) {
+  if (!userId) return;
+  try {
+    window.localStorage.setItem(userCacheKey(userId), JSON.stringify(ledgerState));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function isMissingRpcError(err) {
+  if (!err) return false;
+  const code = String(err.code || '');
+  const msg = String(err.message || '').toLowerCase();
+  return (
+    code === 'PGRST202' ||
+    code === '42883' ||
+    msg.includes('could not find the function') ||
+    msg.includes('does not exist')
+  );
+}
+
+// Pure double-entry settlement helper (used both for fallback consistency & exact math parity)
+function applySessionSettlement(prev) {
+  const plan = getPlanById(prev.activePlanId) || getPlanForBalance(prev.principalBalance);
   if (!plan) {
     return {
       ...prev,
       botStatus: 'idle',
+      activeSessionKey: null,
       sessionEndTimestamp: null,
       sessionRemainingSec: 0,
-      sessionDurationSec: 0
+      sessionDurationSec: 0,
+      sessionPnl: 0,
+      sessionTrades: 0
     };
   }
 
-  const seriesToUse = Array.isArray(prev.sessionSeries) ? prev.sessionSeries : [];
   const gross = Number((prev.sessionPnl || 0).toFixed(2));
-  const positiveProfit = Math.max(0, gross);
-  const fee = Number(((positiveProfit * plan.profitFeePct) / 100).toFixed(2));
-  const netCredit = Number((gross - fee).toFixed(2));
-  const nextBalance = Number(Math.max(0, prev.walletBalance + netCredit).toFixed(2));
-  const nextPlan = getPlanForBalance(nextBalance);
-  const cooldownSec = plan.pauseHours * 3600;
-  const cooldownEndTimestamp = Date.now() + cooldownSec * 1000;
+  const fee = gross > 0 ? Number(((gross * plan.profitFeePct) / 100).toFixed(2)) : 0;
+  const net = Number((gross - fee).toFixed(2));
+
+  let nextPrincipal = prev.principalBalance;
+  let nextProfit = prev.realizedProfitBalance;
+  const nextEntries = [];
   const t = nowTime();
 
+  if (net > 0) {
+    nextProfit = Number((nextProfit + net).toFixed(2));
+    nextEntries.push({
+      id: `le-sp-${Date.now()}`,
+      entry_type: 'session_profit',
+      bucket: 'realized_profit',
+      direction: 'credit',
+      amount: net,
+      signed_amount: net,
+      balance_after_principal: nextPrincipal,
+      balance_after_profit: nextProfit,
+      balance_after_bonus: prev.bonusBalance,
+      note: `${plan.name} session net profit after ${plan.profitFeePct}% fee`,
+      created_at: new Date().toISOString()
+    });
+  } else if (net < 0) {
+    const absLoss = Math.abs(net);
+    const fromProfit = Math.min(absLoss, nextProfit);
+    const fromPrincipal = Math.min(Number((absLoss - fromProfit).toFixed(2)), nextPrincipal);
+    nextProfit = Number((nextProfit - fromProfit).toFixed(2));
+    nextPrincipal = Number((nextPrincipal - fromPrincipal).toFixed(2));
+    if (fromProfit > 0) {
+      nextEntries.push({
+        id: `le-slp-${Date.now()}`,
+        entry_type: 'session_loss',
+        bucket: 'realized_profit',
+        direction: 'debit',
+        amount: fromProfit,
+        signed_amount: -fromProfit,
+        balance_after_principal: nextPrincipal,
+        balance_after_profit: nextProfit,
+        balance_after_bonus: prev.bonusBalance,
+        note: `${plan.name} session loss (from realized profit)`,
+        created_at: new Date().toISOString()
+      });
+    }
+    if (fromPrincipal > 0) {
+      nextEntries.push({
+        id: `le-slc-${Date.now() + 1}`,
+        entry_type: 'session_loss',
+        bucket: 'principal',
+        direction: 'debit',
+        amount: fromPrincipal,
+        signed_amount: -fromPrincipal,
+        balance_after_principal: nextPrincipal,
+        balance_after_profit: nextProfit,
+        balance_after_bonus: prev.bonusBalance,
+        note: `${plan.name} session loss (from principal)`,
+        created_at: new Date().toISOString()
+      });
+    }
+  }
+
+  const nextPlan = getPlanForBalance(nextPrincipal);
+  const cooldownSec = plan.pauseHours * 3600;
   const metaSnapshot = {
     ...computeSeriesMeta(
-      seriesToUse,
+      prev.sessionSeries,
       prev.sessionDurationSec || plan.sessionMinutes * 60,
-      0,
       plan.profitFeePct,
       plan.name
     ),
     grossPnl: gross,
     fee,
-    netPnl: netCredit
+    netPnl: net
   };
 
   const logEntry = {
@@ -156,282 +288,503 @@ function settleSessionState(prev) {
     route: `${plan.name} Complete`,
     spread: `${plan.profitFeePct}% fee`,
     note:
-      netCredit >= 0
-        ? `Net +$${netCredit.toFixed(2)} settled after $${fee.toFixed(2)} fee · Cooldown ${plan.pauseHours}h`
-        : `Session closed at -$${Math.abs(netCredit).toFixed(2)} · Cooldown ${plan.pauseHours}h`,
-    pnl: netCredit,
-    positive: netCredit >= 0,
+      net >= 0
+        ? `Net +$${net.toFixed(2)} credited to Realized Profit · Cooldown ${plan.pauseHours}h`
+        : `Session closed at -$${Math.abs(net).toFixed(2)} · Cooldown ${plan.pauseHours}h`,
+    pnl: net,
+    positive: net >= 0,
     type: 'session'
-  };
-
-  const txEntry = {
-    id: `tx-s-${Date.now()}`,
-    type: 'session',
-    amount: netCredit,
-    method: `${plan.name} Bot`,
-    note: `Session closed (${prev.sessionTrades} fills, $${fee.toFixed(2)} profit fee)`,
-    time: t
   };
 
   return {
     ...prev,
-    walletBalance: nextBalance,
+    principalBalance: nextPrincipal,
+    realizedProfitBalance: nextProfit,
     activePlanId: nextPlan?.id || prev.activePlanId,
+    completedSessionsCount: prev.completedSessionsCount + 1,
     botStatus: 'cooldown',
+    activeSessionKey: null,
     sessionEndTimestamp: null,
     sessionRemainingSec: 0,
     sessionDurationSec: 0,
-    sessionPnl: 0, // Settled into walletBalance — zero double-counting
+    sessionPnl: 0,
     sessionTrades: 0,
     lastSessionMeta: metaSnapshot,
-    cooldownEndTimestamp,
+    cooldownEndTimestamp: Date.now() + cooldownSec * 1000,
     cooldownRemainingSec: cooldownSec,
-    realizedProfit: Number(((prev.realizedProfit || 0) + netCredit).toFixed(2)),
-    activityLogs: [logEntry, ...(prev.activityLogs || [])].slice(0, 40),
-    transactions: [txEntry, ...(prev.transactions || [])].slice(0, 30)
+    ledgerEntries: [...nextEntries, ...(prev.ledgerEntries || [])].slice(0, 40),
+    activityLogs: [logEntry, ...(prev.activityLogs || [])].slice(0, 40)
   };
-}
-
-function loadInitialState() {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_PERSISTED;
-    const parsed = JSON.parse(raw);
-
-    let next = {
-      ...DEFAULT_PERSISTED,
-      ...parsed,
-      sessionSeries: Array.isArray(parsed.sessionSeries)
-        ? parsed.sessionSeries.slice(-MAX_SERIES_POINTS)
-        : [],
-      activityLogs:
-        Array.isArray(parsed.activityLogs) && parsed.activityLogs.length
-          ? parsed.activityLogs.slice(0, 40)
-          : INITIAL_ACTIVITY_LOGS,
-      transactions: Array.isArray(parsed.transactions)
-        ? parsed.transactions.slice(0, 30)
-        : []
-    };
-
-    // Migrate legacy persisted states without epoch timestamps cleanly
-    if (next.botStatus === 'running') {
-      if (!next.sessionEndTimestamp && next.sessionRemainingSec > 0) {
-        next.sessionEndTimestamp = Date.now() + next.sessionRemainingSec * 1000;
-      }
-      const rem = calcRemainingFromEpoch(next.sessionEndTimestamp);
-      if (rem <= 0) {
-        next = settleSessionState(next);
-      } else {
-        next.sessionRemainingSec = rem;
-      }
-    }
-
-    if (next.botStatus === 'cooldown') {
-      if (!next.cooldownEndTimestamp && next.cooldownRemainingSec > 0) {
-        next.cooldownEndTimestamp = Date.now() + next.cooldownRemainingSec * 1000;
-      }
-      const remCool = calcRemainingFromEpoch(next.cooldownEndTimestamp);
-      if (remCool <= 0) {
-        next.botStatus = 'idle';
-        next.cooldownEndTimestamp = null;
-        next.cooldownRemainingSec = 0;
-      } else {
-        next.cooldownRemainingSec = remCool;
-      }
-    }
-
-    return next;
-  } catch {
-    return DEFAULT_PERSISTED;
-  }
 }
 
 const FundingContext = createContext(null);
 
 export function FundingProvider({ children }) {
-  const [state, setState] = useState(loadInitialState);
-  const [authModal, setAuthModal] = useState(null); // null | 'login' | 'signup'
+  const [user, setUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(Boolean(supabase));
+  const [unverifiedEmail, setUnverifiedEmail] = useState(null);
+  const [ledger, setLedger] = useState(createEmptyLedgerState);
+  const [serverOffsetMs, setServerOffsetMs] = useState(0);
+  const [rpcReady, setRpcReady] = useState(true);
+  const [bonusRemainingSec, setBonusRemainingSec] = useState(0);
+  const [authModal, setAuthModal] = useState(null); // null | 'login' | 'signup' | 'verify'
   const [depositModal, setDepositModal] = useState({ open: false, presetAmount: 1000 });
   const [withdrawModalOpen, setWithdrawModalOpen] = useState(false);
   const [compareModalOpen, setCompareModalOpen] = useState(false);
   const [infoModal, setInfoModal] = useState({ open: false, key: null });
   const [toast, setToast] = useState(null);
   const [lastTick, setLastTick] = useState({ id: 0, dir: null, delta: 0 });
-  const prevLiveRef = useRef(null);
+  const prevEquityRef = useRef(null);
   const toastTimerRef = useRef(null);
+  const completingRef = useRef(false);
+  const lastSyncRef = useRef(0);
+
+  const isVerifiedUser = Boolean(user && user.isVerified);
 
   const showToast = useCallback((message, tone = 'emerald') => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToast({ id: Date.now(), message, tone });
     toastTimerRef.current = setTimeout(() => {
       setToast(null);
-    }, 3600);
+    }, 3800);
   }, []);
 
-  // Persist core app state (including epoch timestamps & capped sessionSeries) to localStorage
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore storage quota errors
+  // Apply authoritative DB snapshot from RPCs into React state
+  const hydrateFromSnapshot = useCallback((snapshot) => {
+    if (!snapshot) return;
+    if (snapshot.server_now) {
+      const serverTs = Date.parse(snapshot.server_now);
+      if (Number.isFinite(serverTs)) {
+        setServerOffsetMs(serverTs - Date.now());
+      }
     }
-  }, [state]);
 
-  // Sync Supabase Auth session with app state
-  useEffect(() => {
-    if (!supabase) return undefined;
+    const active = snapshot.active_session || null;
+    const lastCompleted = snapshot.last_completed_session || null;
+    const cooldownEndMs = snapshot.cooldown_end_at ? Date.parse(snapshot.cooldown_end_at) : null;
+    const offset = snapshot.server_now ? Date.parse(snapshot.server_now) - Date.now() : 0;
 
-    let mounted = true;
-    const syncUser = (authUser) => {
-      if (!mounted) return;
-      if (!authUser) return;
-      const metaName = authUser.user_metadata?.full_name || '';
-      const fallback = (authUser.email || '').split('@')[0].replace(/[._-]/g, ' ');
-      const displayName = (metaName || fallback || 'Trader').trim();
-      setState((prev) => ({
-        ...prev,
-        user: {
-          id: authUser.id,
-          name: displayName.charAt(0).toUpperCase() + displayName.slice(1),
-          email: authUser.email || ''
+    let botStatus = 'idle';
+    let sessionEndTimestamp = null;
+    let sessionRemainingSec = 0;
+    let sessionDurationSec = 0;
+    let sessionPnl = 0;
+    let sessionTrades = 0;
+    let activeSessionKey = null;
+    let sessionSeries = [];
+    let lastSessionMeta = null;
+    let cooldownRemainingSec = 0;
+
+    if (active) {
+      activeSessionKey = active.client_session_key;
+      sessionDurationSec = Number(active.duration_sec || 0);
+      sessionPnl = Number(active.gross_pnl || 0);
+      sessionTrades = Number(active.total_fills || 0);
+      sessionSeries = Array.isArray(active.series_json)
+        ? active.series_json.slice(-MAX_SERIES_POINTS)
+        : [];
+      if (active.status === 'running') {
+        botStatus = 'running';
+        sessionEndTimestamp = active.session_end_at ? Date.parse(active.session_end_at) : null;
+        sessionRemainingSec = calcRemainingFromEpoch(sessionEndTimestamp, offset);
+      } else {
+        botStatus = 'paused';
+        sessionRemainingSec = Number(active.remaining_sec || 0);
+      }
+    } else if (cooldownEndMs && calcRemainingFromEpoch(cooldownEndMs, offset) > 0) {
+      botStatus = 'cooldown';
+      cooldownRemainingSec = calcRemainingFromEpoch(cooldownEndMs, offset);
+    }
+
+    if (!active && lastCompleted) {
+      sessionSeries = Array.isArray(lastCompleted.series_json)
+        ? lastCompleted.series_json.slice(-MAX_SERIES_POINTS)
+        : [];
+      lastSessionMeta = {
+        ...computeSeriesMeta(
+          sessionSeries,
+          Number(lastCompleted.duration_sec || 0),
+          Number(lastCompleted.profit_fee_pct || 0),
+          lastCompleted.plan_name
+        ),
+        grossPnl: Number(lastCompleted.gross_pnl || 0),
+        fee: Number(lastCompleted.fee_usd || 0),
+        netPnl: Number(lastCompleted.net_pnl || 0)
+      };
+    }
+
+    const bonus = snapshot.bonus || {};
+    const ledgerEntries = Array.isArray(snapshot.ledger_entries) ? snapshot.ledger_entries : [];
+
+    setLedger((prev) => ({
+      ...prev,
+      principalBalance: Number(snapshot.principal_balance || 0),
+      realizedProfitBalance: Number(snapshot.realized_profit_balance || 0),
+      bonusBalance: Number(snapshot.bonus_balance || 0),
+      activePlanId: snapshot.active_plan_id || null,
+      confirmedDepositsCount: Number(snapshot.confirmed_deposits_count || 0),
+      completedSessionsCount: Number(snapshot.completed_sessions_count || 0),
+      sessionsUsedToday: Number(snapshot.sessions_used_today || 0),
+      botStatus,
+      activeSessionKey,
+      sessionEndTimestamp,
+      sessionRemainingSec,
+      sessionDurationSec,
+      sessionPnl,
+      sessionTrades,
+      sessionSeries: sessionSeries.length > 0 ? sessionSeries : prev.sessionSeries,
+      lastSessionMeta: lastSessionMeta || prev.lastSessionMeta,
+      cooldownEndTimestamp: botStatus === 'cooldown' ? cooldownEndMs : null,
+      cooldownRemainingSec,
+      ledgerEntries,
+      firstLoginAt: bonus.first_login_at || prev.firstLoginAt,
+      bonusOfferSeenAt: bonus.bonus_offer_seen_at || prev.bonusOfferSeenAt,
+      bonusExpiresAt: bonus.bonus_expires_at || prev.bonusExpiresAt,
+      firstLoginBonusClaimedAt: bonus.first_login_bonus_claimed_at || prev.firstLoginBonusClaimedAt
+    }));
+  }, []);
+
+  // Load verified user's ledger & initialize one-time 30-min bonus window
+  const loadVerifiedAccount = useCallback(
+    async (verifiedUser) => {
+      if (!verifiedUser?.id || !verifiedUser.isVerified) return;
+
+      // Start from per-user cache immediately so UI has no flash
+      const cached = loadUserCache(verifiedUser.id);
+      if (cached) {
+        setLedger(cached);
+      } else {
+        setLedger(createEmptyLedgerState());
+      }
+
+      if (!supabase) return;
+
+      const { data: snap, error: snapErr } = await fetchWalletSnapshot();
+      if (snapErr) {
+        if (isMissingRpcError(snapErr)) {
+          setRpcReady(false);
+          // Initialize one-time bonus timestamp locally scoped to this verified user
+          setLedger((prev) => {
+            if (!prev.firstLoginBonusClaimedAt && !prev.bonusOfferSeenAt) {
+              const nowIso = new Date().toISOString();
+              const expIso = new Date(Date.now() + BONUS_DURATION_MS).toISOString();
+              return {
+                ...prev,
+                firstLoginAt: nowIso,
+                bonusOfferSeenAt: nowIso,
+                bonusExpiresAt: expIso
+              };
+            }
+            return prev;
+          });
         }
-      }));
+        return;
+      }
+
+      setRpcReady(true);
+      hydrateFromSnapshot(snap);
+
+      // Trigger one-time 30-minute 15% first-login bonus if never seen and never claimed
+      const b = snap?.bonus || {};
+      if (!b.first_login_bonus_claimed_at && !b.bonus_offer_seen_at) {
+        const { data: bonusRes } = await initFirstLoginBonusRpc();
+        if (bonusRes) {
+          if (bonusRes.server_now) {
+            setServerOffsetMs(Date.parse(bonusRes.server_now) - Date.now());
+          }
+          setLedger((prev) => ({
+            ...prev,
+            firstLoginAt: bonusRes.first_login_at,
+            bonusOfferSeenAt: bonusRes.bonus_offer_seen_at,
+            bonusExpiresAt: bonusRes.bonus_expires_at,
+            firstLoginBonusClaimedAt: bonusRes.first_login_bonus_claimed_at
+          }));
+        }
+      }
+    },
+    [hydrateFromSnapshot]
+  );
+
+  // Real Supabase Auth Session Listener + /auth/callback handling
+  useEffect(() => {
+    if (!supabase) {
+      setAuthLoading(false);
+      return undefined;
+    }
+
+    let active = true;
+
+    const handleAuthUser = async (authUser) => {
+      if (!active) return;
+      if (!authUser) {
+        setUser(null);
+        setUnverifiedEmail(null);
+        setLedger(createEmptyLedgerState());
+        return;
+      }
+
+      const formatted = formatUserObject(authUser);
+      setUser(formatted);
+
+      if (!formatted.isVerified) {
+        setUnverifiedEmail(formatted.email);
+        setLedger(createEmptyLedgerState());
+        return;
+      }
+
+      setUnverifiedEmail(null);
+      await loadVerifiedAccount(formatted);
     };
 
-    supabase.auth.getSession().then(({ data }) => {
-      if (data?.session?.user) syncUser(data.session.user);
-    });
+    const bootstrapAuth = async () => {
+      try {
+        // Explicit PKCE callback exchange on /auth/callback
+        if (window.location.pathname === '/auth/callback') {
+          const params = new URLSearchParams(window.location.search);
+          const code = params.get('code');
+          if (code) {
+            await supabase.auth.exchangeCodeForSession(code).catch(() => {});
+          }
+          window.history.replaceState({}, document.title, '/');
+        }
+
+        const { data } = await supabase.auth.getSession();
+        await handleAuthUser(data?.session?.user || null);
+        if (data?.session?.user && isEmailVerifiedUser(data.session.user)) {
+          const cameFromCallback =
+            window.location.search.includes('code=') ||
+            window.location.hash.includes('access_token=');
+          if (cameFromCallback) {
+            window.history.replaceState({}, document.title, '/');
+            showToast('Email verified! Welcome to Funding ai.', 'emerald');
+          }
+        }
+      } finally {
+        if (active) setAuthLoading(false);
+      }
+    };
+
+    bootstrapAuth();
 
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'SIGNED_OUT') {
-        setState((prev) => ({ ...prev, user: null }));
-      } else if (session?.user) {
-        syncUser(session.user);
+        setUser(null);
+        setUnverifiedEmail(null);
+        setLedger(createEmptyLedgerState());
+        return;
+      }
+      if (session?.user) {
+        handleAuthUser(session.user);
+        if (event === 'SIGNED_IN' && isEmailVerifiedUser(session.user)) {
+          setAuthModal(null);
+        }
       }
     });
 
     return () => {
-      mounted = false;
+      active = false;
       sub?.subscription?.unsubscribe();
     };
-  }, []);
+  }, [loadVerifiedAccount, showToast]);
+
+  // Persist per-user UI cache (chart candles & thanks dismissal) — NEVER shared across users
+  useEffect(() => {
+    if (isVerifiedUser && user?.id) {
+      saveUserCache(user.id, ledger);
+    }
+  }, [isVerifiedUser, user?.id, ledger]);
 
   const activePlan = useMemo(
-    () => getPlanById(state.activePlanId) || getPlanForBalance(state.walletBalance),
-    [state.activePlanId, state.walletBalance]
+    () => getPlanById(ledger.activePlanId) || getPlanForBalance(ledger.principalBalance),
+    [ledger.activePlanId, ledger.principalBalance]
   );
 
-  // Derived equity values (prevents double-counting on natural settlement)
+  // Canonical Double-Entry Equity Formulas
   const profitFeePct = activePlan?.profitFeePct ?? 0;
-  const isSessionOpen = state.botStatus === 'running' || state.botStatus === 'paused';
+  const isSessionOpen = ledger.botStatus === 'running' || ledger.botStatus === 'paused';
 
   const sessionFeeEstimate = useMemo(() => {
-    if (!isSessionOpen || state.sessionPnl <= 0) return 0;
-    return Number(((state.sessionPnl * profitFeePct) / 100).toFixed(2));
-  }, [isSessionOpen, state.sessionPnl, profitFeePct]);
+    if (!isSessionOpen || ledger.sessionPnl <= 0) return 0;
+    return Number(((ledger.sessionPnl * profitFeePct) / 100).toFixed(2));
+  }, [isSessionOpen, ledger.sessionPnl, profitFeePct]);
 
-  const sessionNetAfterFee = useMemo(() => {
+  const activeSessionUnrealizedPnl = useMemo(() => {
     if (!isSessionOpen) return 0;
-    return Number((state.sessionPnl - sessionFeeEstimate).toFixed(2));
-  }, [isSessionOpen, state.sessionPnl, sessionFeeEstimate]);
+    return Number((ledger.sessionPnl - sessionFeeEstimate).toFixed(2));
+  }, [isSessionOpen, ledger.sessionPnl, sessionFeeEstimate]);
 
-  // liveBalance = principal + active session net P&L after fee (zero double-count)
-  const liveBalance = useMemo(() => {
-    const base = state.walletBalance;
-    if (!isSessionOpen) return base;
-    return Number(Math.max(0, base + sessionNetAfterFee).toFixed(2));
-  }, [state.walletBalance, isSessionOpen, sessionNetAfterFee]);
+  const availableToWithdraw = useMemo(
+    () => Number(Math.max(0, ledger.principalBalance + ledger.realizedProfitBalance).toFixed(2)),
+    [ledger.principalBalance, ledger.realizedProfitBalance]
+  );
 
-  // Trigger clean Navbar flash whenever liveBalance changes (StrictMode-safe)
+  const totalEquity = useMemo(
+    () =>
+      Number(
+        Math.max(
+          0,
+          ledger.principalBalance +
+            ledger.realizedProfitBalance +
+            ledger.bonusBalance +
+            activeSessionUnrealizedPnl
+        ).toFixed(2)
+      ),
+    [
+      ledger.principalBalance,
+      ledger.realizedProfitBalance,
+      ledger.bonusBalance,
+      activeSessionUnrealizedPnl
+    ]
+  );
+
+  // Single canonical flag controlling pre-start promo card vs post-deposit/active state
+  const hasStartedOrDeposited = useMemo(
+    () =>
+      Boolean(
+        ledger.confirmedDepositsCount > 0 ||
+          ledger.completedSessionsCount > 0 ||
+          ledger.botStatus === 'running' ||
+          ledger.botStatus === 'paused' ||
+          ledger.activeSessionKey !== null
+      ),
+    [
+      ledger.confirmedDepositsCount,
+      ledger.completedSessionsCount,
+      ledger.botStatus,
+      ledger.activeSessionKey
+    ]
+  );
+
+  // One-time 30-minute 15% first-time login bonus countdown tick (server-anchored)
   useEffect(() => {
-    if (prevLiveRef.current === null) {
-      prevLiveRef.current = liveBalance;
-      return;
-    }
-    const delta = Number((liveBalance - prevLiveRef.current).toFixed(2));
-    if (Math.abs(delta) >= 0.01) {
-      setLastTick({ id: Date.now(), dir: delta > 0 ? 'up' : 'down', delta });
-    }
-    prevLiveRef.current = liveBalance;
-  }, [liveBalance]);
-
-  // Smooth scroll helper
-  const scrollToSection = useCallback((selector) => {
-    const id = selector.replace(/^#/, '');
-    const el = document.getElementById(id);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  }, []);
-
-  // Tamper-resistant real-time countdown driven strictly by UTC epoch timestamps
-  useEffect(() => {
-    if (state.botStatus !== 'running' && state.botStatus !== 'cooldown') {
+    if (!isVerifiedUser || ledger.firstLoginBonusClaimedAt || !ledger.bonusExpiresAt) {
+      setBonusRemainingSec(0);
       return undefined;
     }
 
-    const syncClock = () => {
-      setState((prev) => {
-        if (prev.botStatus === 'running') {
-          const remaining = calcRemainingFromEpoch(prev.sessionEndTimestamp);
-          if (remaining <= 0) {
-            const plan = getPlanById(prev.activePlanId) || getPlanForBalance(prev.walletBalance);
-            if (prev.activeSessionKey && plan) {
-              const gross = Number((prev.sessionPnl || 0).toFixed(2));
-              const fee = gross > 0 ? Number(((gross * plan.profitFeePct) / 100).toFixed(2)) : 0;
-              recordBotSessionUpdate({
-                clientSessionKey: prev.activeSessionKey,
-                grossPnl: gross,
-                feeUsd: fee,
-                netPnl: Number((gross - fee).toFixed(2)),
-                totalFills: prev.sessionTrades,
-                status: 'completed',
-                endedAt: new Date().toISOString()
-              }).catch(() => {});
-            }
-            return settleSessionState(prev);
-          }
-          if (remaining === prev.sessionRemainingSec) return prev;
-          return {
-            ...prev,
-            sessionRemainingSec: remaining
-          };
-        }
-        if (prev.botStatus === 'cooldown') {
-          const remainingCool = calcRemainingFromEpoch(prev.cooldownEndTimestamp);
-          if (remainingCool <= 0) {
-            return {
-              ...prev,
-              botStatus: 'idle',
-              cooldownEndTimestamp: null,
-              cooldownRemainingSec: 0,
-              activityLogs: [
-                {
-                  id: `cool-${Date.now()}`,
-                  time: nowTime(),
-                  pair: 'SYSTEM',
-                  route: 'Cooldown Ended',
-                  spread: 'Ready',
-                  note: 'Pause completed. You can start your next AI session.',
-                  pnl: 0,
-                  positive: true,
-                  type: 'info'
-                },
-                ...prev.activityLogs
-              ].slice(0, 40)
-            };
-          }
-          if (remainingCool === prev.cooldownRemainingSec) return prev;
-          return {
-            ...prev,
-            cooldownRemainingSec: remainingCool
-          };
-        }
-        return prev;
-      });
+    const expMs = Date.parse(ledger.bonusExpiresAt);
+    const updateBonusClock = () => {
+      setBonusRemainingSec(calcRemainingFromEpoch(expMs, serverOffsetMs));
     };
 
-    syncClock();
+    updateBonusClock();
+    const timer = setInterval(updateBonusClock, 1000);
+    return () => clearInterval(timer);
+  }, [isVerifiedUser, ledger.firstLoginBonusClaimedAt, ledger.bonusExpiresAt, serverOffsetMs]);
+
+  const isBonusOfferActive = Boolean(
+    isVerifiedUser &&
+      !ledger.firstLoginBonusClaimedAt &&
+      ledger.bonusExpiresAt &&
+      bonusRemainingSec > 0
+  );
+
+  // Flash Navbar pill on equity ticks
+  useEffect(() => {
+    if (prevEquityRef.current === null) {
+      prevEquityRef.current = totalEquity;
+      return;
+    }
+    const delta = Number((totalEquity - prevEquityRef.current).toFixed(2));
+    if (Math.abs(delta) >= 0.01) {
+      setLastTick({ id: Date.now(), dir: delta > 0 ? 'up' : 'down', delta });
+    }
+    prevEquityRef.current = totalEquity;
+  }, [totalEquity]);
+
+  const scrollToSection = useCallback((selector) => {
+    const id = selector.replace(/^#/, '');
+    const el = document.getElementById(id);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, []);
+
+  // Require real verified email before any trading/cabinet action
+  const requireVerifiedAuth = useCallback(() => {
+    if (!user) {
+      setAuthModal('login');
+      showToast('Please sign in with a verified email account to continue.', 'amber');
+      return false;
+    }
+    if (!user.isVerified) {
+      setAuthModal('verify');
+      showToast('Please verify your email address before trading or depositing.', 'amber');
+      return false;
+    }
+    return true;
+  }, [showToast, user]);
+
+  // Real-time epoch-locked countdown ticker for running session & cooldown
+  useEffect(() => {
+    if (ledger.botStatus !== 'running' && ledger.botStatus !== 'cooldown') {
+      return undefined;
+    }
+
+    const syncClock = async () => {
+      if (ledger.botStatus === 'running') {
+        const remaining = calcRemainingFromEpoch(ledger.sessionEndTimestamp, serverOffsetMs);
+        if (remaining <= 0 && !completingRef.current) {
+          completingRef.current = true;
+          try {
+            if (rpcReady && isVerifiedUser && ledger.activeSessionKey) {
+              const { data: snap, error } = await completeBotSessionRpc({
+                clientSessionKey: ledger.activeSessionKey,
+                grossPnl: ledger.sessionPnl,
+                totalFills: ledger.sessionTrades,
+                seriesJson: ledger.sessionSeries
+              });
+              if (!error && snap) {
+                hydrateFromSnapshot(snap);
+                showToast('Session completed! Net profit credited to your balance.', 'emerald');
+                return;
+              }
+            }
+            setLedger((prev) => applySessionSettlement(prev));
+            showToast('Session completed! Net profit credited to your balance.', 'emerald');
+          } finally {
+            completingRef.current = false;
+          }
+          return;
+        }
+        setLedger((prev) =>
+          prev.sessionRemainingSec === remaining
+            ? prev
+            : { ...prev, sessionRemainingSec: remaining }
+        );
+      }
+
+      if (ledger.botStatus === 'cooldown') {
+        const remCool = calcRemainingFromEpoch(ledger.cooldownEndTimestamp, serverOffsetMs);
+        if (remCool <= 0) {
+          setLedger((prev) => ({
+            ...prev,
+            botStatus: 'idle',
+            cooldownEndTimestamp: null,
+            cooldownRemainingSec: 0,
+            activityLogs: [
+              {
+                id: `cool-${Date.now()}`,
+                time: nowTime(),
+                pair: 'SYSTEM',
+                route: 'Cooldown Ended',
+                spread: 'Ready',
+                note: 'Cooldown finished. You may start your next AI session.',
+                pnl: 0,
+                positive: true,
+                type: 'info'
+              },
+              ...prev.activityLogs
+            ].slice(0, 40)
+          }));
+          return;
+        }
+        setLedger((prev) =>
+          prev.cooldownRemainingSec === remCool
+            ? prev
+            : { ...prev, cooldownRemainingSec: remCool }
+        );
+      }
+    };
+
     const timer = setInterval(syncClock, 1000);
     const onVisible = () => {
       if (!document.hidden) syncClock();
@@ -442,26 +795,37 @@ export function FundingProvider({ children }) {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [state.botStatus]);
+  }, [
+    ledger.botStatus,
+    ledger.sessionEndTimestamp,
+    ledger.cooldownEndTimestamp,
+    ledger.activeSessionKey,
+    ledger.sessionPnl,
+    ledger.sessionTrades,
+    ledger.sessionSeries,
+    serverOffsetMs,
+    rpcReady,
+    isVerifiedUser,
+    hydrateFromSnapshot,
+    showToast
+  ]);
 
-  // Live bot telemetry ticks while running (updates P&L + logs + sessionSeries)
+  // Live telemetry ticks while running (updates sessionPnl, logs, chart series, and syncs to DB periodically)
   useEffect(() => {
-    if (state.botStatus !== 'running') return undefined;
+    if (ledger.botStatus !== 'running') return undefined;
 
     const tick = setInterval(() => {
-      setState((prev) => {
+      setLedger((prev) => {
         if (prev.botStatus !== 'running') return prev;
-        const plan = getPlanById(prev.activePlanId) || getPlanForBalance(prev.walletBalance);
+        const plan = getPlanById(prev.activePlanId) || getPlanForBalance(prev.principalBalance);
         if (!plan) return prev;
 
-        const remaining = calcRemainingFromEpoch(prev.sessionEndTimestamp);
-        if (remaining <= 0) {
-          return settleSessionState(prev);
-        }
+        const remaining = calcRemainingFromEpoch(prev.sessionEndTimestamp, serverOffsetMs);
+        if (remaining <= 0) return prev;
 
         const pick = BOT_PAIRS[Math.floor(Math.random() * BOT_PAIRS.length)];
         const isWin = Math.random() > 0.22;
-        const notional = Math.max(40, prev.walletBalance * (plan.dailyAllocationPct / 100) * 0.22);
+        const notional = Math.max(40, prev.principalBalance * (plan.dailyAllocationPct / 100) * 0.22);
         const pctMove = isWin
           ? 0.0045 + Math.random() * 0.0095
           : -(0.002 + Math.random() * 0.0048);
@@ -510,6 +874,20 @@ export function FundingProvider({ children }) {
             ? [...prev.sessionSeries, point].slice(-MAX_SERIES_POINTS)
             : [buildAnchorPoint(durationSec), point];
 
+        // Persist snapshot every ~12 seconds to Supabase bot_sessions
+        if (rpcReady && prev.activeSessionKey && ts - lastSyncRef.current > 12000) {
+          lastSyncRef.current = ts;
+          const fee = closePnl > 0 ? Number(((closePnl * plan.profitFeePct) / 100).toFixed(2)) : 0;
+          syncRunningSessionSnapshot({
+            clientSessionKey: prev.activeSessionKey,
+            grossPnl: closePnl,
+            feeUsd: fee,
+            netPnl: Number((closePnl - fee).toFixed(2)),
+            totalFills: prev.sessionTrades + 1,
+            seriesJson: nextSeries
+          }).catch(() => {});
+        }
+
         return {
           ...prev,
           sessionRemainingSec: remaining,
@@ -522,402 +900,522 @@ export function FundingProvider({ children }) {
     }, 3000);
 
     return () => clearInterval(tick);
-  }, [state.botStatus]);
+  }, [ledger.botStatus, serverOffsetMs, rpcReady]);
 
   // Modal Triggers
-  const openDepositModal = useCallback((presetAmount = 1000) => {
-    const safePreset = Number(presetAmount) >= 100 ? Number(presetAmount) : 100;
-    setDepositModal({ open: true, presetAmount: safePreset });
-  }, []);
+  const openDepositModal = useCallback(
+    (presetAmount = 1000) => {
+      if (!requireVerifiedAuth()) return;
+      const safePreset = Number(presetAmount) >= 100 ? Number(presetAmount) : 100;
+      setDepositModal({ open: true, presetAmount: safePreset });
+    },
+    [requireVerifiedAuth]
+  );
 
   const closeDepositModal = useCallback(() => {
     setDepositModal((prev) => ({ ...prev, open: false }));
   }, []);
 
-  const openWithdrawModal = useCallback(() => setWithdrawModalOpen(true), []);
-  const closeWithdrawModal = useCallback(() => setWithdrawModalOpen(false), []);
+  const openWithdrawModal = useCallback(() => {
+    if (!requireVerifiedAuth()) return;
+    setWithdrawModalOpen(true);
+  }, [requireVerifiedAuth]);
 
+  const closeWithdrawModal = useCallback(() => setWithdrawModalOpen(false), []);
   const openCompareModal = useCallback(() => setCompareModalOpen(true), []);
   const closeCompareModal = useCallback(() => setCompareModalOpen(false), []);
+  const openInfoModal = useCallback((key) => setInfoModal({ open: true, key }), []);
+  const closeInfoModal = useCallback(() => setInfoModal({ open: false, key: null }), []);
 
-  const openInfoModal = useCallback((key) => {
-    setInfoModal({ open: true, key });
-  }, []);
-  const closeInfoModal = useCallback(() => {
-    setInfoModal({ open: false, key: null });
-  }, []);
-
-  const openAuthModal = useCallback((mode = 'login') => setAuthModal(mode), []);
+  const openAuthModal = useCallback(
+    (mode = 'login') => {
+      if (user && !user.isVerified) {
+        setAuthModal('verify');
+      } else {
+        setAuthModal(mode);
+      }
+    },
+    [user]
+  );
   const closeAuthModal = useCallback(() => setAuthModal(null), []);
 
-  // Crypto Deposit -> Unlock Tier -> Save to Supabase -> AUTOMATICALLY Start Epoch-Locked AI Bot Session
+  const dismissThanksBanner = useCallback(() => {
+    setLedger((prev) => ({ ...prev, thanksBannerDismissed: true }));
+  }, []);
+
+  // Deposit -> Credit Principal + Optional 15% One-Time Bonus -> Auto-Start Session
   const depositFunds = useCallback(
-    (amount, cryptoLabel = 'USDT (TRC-20)', contactEmail = '') => {
+    async (amount, cryptoLabel = 'USDT (TRC-20)', contactEmail = '') => {
+      if (!requireVerifiedAuth()) return { ok: false, error: 'Verification required' };
+
       const cleanAmt = Number(amount);
       if (!Number.isFinite(cleanAmt) || cleanAmt < 100) {
         showToast('Minimum deposit is $100 to open the Core plan.', 'rose');
-        return false;
+        return { ok: false, error: 'Minimum deposit is $100.' };
       }
 
-      const netMeta =
-        CRYPTO_NETWORKS.find((n) => n.label === cryptoLabel) || CRYPTO_NETWORKS[0];
-      const emailToSave = (contactEmail || state.user?.email || '').trim();
-      const predictedBalance = Number((state.walletBalance + cleanAmt).toFixed(2));
-      const predictedPlan = getPlanForBalance(predictedBalance) || getPlanById('core');
-      const sessionKey = `sess-${Date.now()}-${Math.floor(Math.random() * 9999)}`;
+      const netMeta = CRYPTO_NETWORKS.find((n) => n.label === cryptoLabel) || CRYPTO_NETWORKS[0];
+      const emailToSave = (contactEmail || user?.email || '').trim();
 
-      // Persist deposit record in Supabase
-      recordDepositRequest({
-        amountUsd: cleanAmt,
-        planId: predictedPlan.id,
-        planName: predictedPlan.name,
-        asset: netMeta.asset,
-        network: netMeta.network,
-        networkLabel: netMeta.label,
-        email: emailToSave
-      }).catch(() => {});
+      // Primary path: atomic Postgres RPC
+      if (rpcReady) {
+        const { data, error } = await depositWithBonusRpc({
+          amountUsd: cleanAmt,
+          asset: netMeta.asset,
+          network: netMeta.network,
+          networkLabel: netMeta.label,
+          email: emailToSave
+        });
 
-      let unlockedName = 'Core';
-      let autoStarted = false;
-
-      setState((prev) => {
-        const nextBalance = Number((prev.walletBalance + cleanAmt).toFixed(2));
-        const unlockedPlan = getPlanForBalance(nextBalance);
-        unlockedName = unlockedPlan?.name || 'Core';
-        const t = nowTime();
-
-        const depositTx = {
-          id: `tx-d-${Date.now()}`,
-          type: 'deposit',
-          amount: cleanAmt,
-          method: cryptoLabel,
-          note: `Unlocked ${unlockedName} tier`,
-          time: t
-        };
-
-        const depositLog = {
-          id: `dep-${Date.now()}`,
-          time: t,
-          pair: 'DEPOSIT',
-          route: `${cryptoLabel} → ${unlockedName}`,
-          spread: `${unlockedPlan.dailyAllocationPct}% alloc`,
-          note: `+$${cleanAmt.toLocaleString('en-US')} deposited · Principal $${nextBalance.toLocaleString('en-US')}`,
-          pnl: cleanAmt,
-          positive: true,
-          type: 'deposit'
-        };
-
-        const shouldAutoStart = prev.botStatus === 'idle' && unlockedPlan;
-        autoStarted = shouldAutoStart;
-
-        if (shouldAutoStart) {
-          const durationSec = unlockedPlan.sessionMinutes * 60;
-          const endTs = Date.now() + durationSec * 1000;
-          const startLog = {
-            id: `run-${Date.now() + 1}`,
-            time: t,
-            pair: 'BOT LIVE',
-            route: `${unlockedPlan.name} · ${unlockedPlan.sessionMinutes}m Session`,
-            spread: '8 Exchanges',
-            note: `Auto-started session #${prev.sessionsUsedToday + 1} after crypto deposit`,
-            pnl: 0,
-            positive: true,
-            type: 'info'
-          };
-
-          recordBotSessionStart({
-            clientSessionKey: sessionKey,
-            planId: unlockedPlan.id,
-            planName: unlockedPlan.name,
-            principalUsd: nextBalance,
-            durationSec,
-            profitFeePct: unlockedPlan.profitFeePct
-          }).catch(() => {});
-
-          return {
+        if (!error && data?.snapshot) {
+          hydrateFromSnapshot(data.snapshot);
+          const bonusCredited = Number(data.bonus_credited || 0);
+          setLedger((prev) => ({
             ...prev,
-            walletBalance: nextBalance,
-            activePlanId: unlockedPlan.id,
-            botStatus: 'running',
-            activeSessionKey: sessionKey,
-            sessionEndTimestamp: endTs,
-            sessionRemainingSec: durationSec,
-            sessionDurationSec: durationSec,
-            sessionPnl: 0,
-            sessionTrades: 0,
-            sessionSeries: [buildAnchorPoint(durationSec)],
-            lastSessionMeta: null,
-            cooldownEndTimestamp: null,
-            cooldownRemainingSec: 0,
-            sessionsUsedToday: prev.sessionsUsedToday + 1,
-            activityLogs: [startLog, depositLog, ...prev.activityLogs].slice(0, 40),
-            transactions: [depositTx, ...prev.transactions].slice(0, 30)
+            thanksBannerDismissed: false,
+            activityLogs: [
+              {
+                id: `dep-${Date.now()}`,
+                time: nowTime(),
+                pair: 'DEPOSIT',
+                route: `${cryptoLabel}`,
+                spread: bonusCredited > 0 ? `+$${bonusCredited.toFixed(2)} bonus` : 'Confirmed',
+                note: `+$${cleanAmt.toLocaleString('en-US')} deposited to Principal`,
+                pnl: cleanAmt,
+                positive: true,
+                type: 'deposit'
+              },
+              ...prev.activityLogs
+            ].slice(0, 40)
+          }));
+          showToast(
+            bonusCredited > 0
+              ? `Deposited $${cleanAmt.toLocaleString('en-US')} + $${bonusCredited.toFixed(2)} 15% bonus!`
+              : `Deposited $${cleanAmt.toLocaleString('en-US')} via ${cryptoLabel}.`,
+            'emerald'
+          );
+          setTimeout(() => scrollToSection('#bot-runner'), 250);
+          return {
+            ok: true,
+            bonusCredited,
+            newBalance: Number(data.snapshot.total_equity || 0),
+            planName: getPlanById(data.snapshot.active_plan_id)?.name || 'Core'
           };
         }
 
+        if (!isMissingRpcError(error)) {
+          showToast(error?.message || 'Deposit failed.', 'rose');
+          return { ok: false, error: error?.message || 'Deposit failed.' };
+        }
+        setRpcReady(false);
+      }
+
+      // Fallback path (only if SQL migration hasn't been executed on remote DB yet)
+      let bonusCredited = 0;
+      let nextPlanName = 'Core';
+      let nextTotal = 0;
+
+      setLedger((prev) => {
+        const nextPrincipal = Number((prev.principalBalance + cleanAmt).toFixed(2));
+        const unlockedPlan = getPlanForBalance(nextPrincipal);
+        nextPlanName = unlockedPlan?.name || 'Core';
+        const eligibleBonus =
+          !prev.firstLoginBonusClaimedAt &&
+          prev.bonusExpiresAt &&
+          Date.now() + serverOffsetMs <= Date.parse(prev.bonusExpiresAt);
+        bonusCredited = eligibleBonus ? Number((cleanAmt * BONUS_RATE).toFixed(2)) : 0;
+        const nextBonus = Number((prev.bonusBalance + bonusCredited).toFixed(2));
+        nextTotal = Number((nextPrincipal + prev.realizedProfitBalance + nextBonus).toFixed(2));
+
+        const t = nowTime();
+        const newEntries = [
+          {
+            id: `le-d-${Date.now()}`,
+            entry_type: 'deposit',
+            bucket: 'principal',
+            direction: 'credit',
+            amount: cleanAmt,
+            signed_amount: cleanAmt,
+            balance_after_principal: nextPrincipal,
+            balance_after_profit: prev.realizedProfitBalance,
+            balance_after_bonus: nextBonus,
+            note: `Crypto deposit via ${cryptoLabel} (${nextPlanName})`,
+            created_at: new Date().toISOString()
+          }
+        ];
+
+        if (bonusCredited > 0) {
+          newEntries.unshift({
+            id: `le-b-${Date.now() + 1}`,
+            entry_type: 'bonus',
+            bucket: 'bonus',
+            direction: 'credit',
+            amount: bonusCredited,
+            signed_amount: bonusCredited,
+            balance_after_principal: nextPrincipal,
+            balance_after_profit: prev.realizedProfitBalance,
+            balance_after_bonus: nextBonus,
+            note: `15% first-login deposit bonus on $${cleanAmt.toFixed(2)}`,
+            created_at: new Date().toISOString()
+          });
+        }
+
+        const shouldStart = prev.botStatus === 'idle' && unlockedPlan;
+        const durationSec = shouldStart ? unlockedPlan.sessionMinutes * 60 : prev.sessionDurationSec;
+        const sessionKey = shouldStart ? `sess-${Date.now()}` : prev.activeSessionKey;
+
         return {
           ...prev,
-          walletBalance: nextBalance,
+          principalBalance: nextPrincipal,
+          bonusBalance: nextBonus,
           activePlanId: unlockedPlan?.id || prev.activePlanId,
-          activityLogs: [depositLog, ...prev.activityLogs].slice(0, 40),
-          transactions: [depositTx, ...prev.transactions].slice(0, 30)
+          confirmedDepositsCount: prev.confirmedDepositsCount + 1,
+          firstLoginBonusClaimedAt:
+            bonusCredited > 0 ? new Date().toISOString() : prev.firstLoginBonusClaimedAt,
+          thanksBannerDismissed: false,
+          botStatus: shouldStart ? 'running' : prev.botStatus,
+          activeSessionKey: sessionKey,
+          sessionEndTimestamp: shouldStart
+            ? Date.now() + serverOffsetMs + durationSec * 1000
+            : prev.sessionEndTimestamp,
+          sessionRemainingSec: shouldStart ? durationSec : prev.sessionRemainingSec,
+          sessionDurationSec: durationSec,
+          sessionPnl: shouldStart ? 0 : prev.sessionPnl,
+          sessionTrades: shouldStart ? 0 : prev.sessionTrades,
+          sessionSeries: shouldStart ? [buildAnchorPoint(durationSec)] : prev.sessionSeries,
+          sessionsUsedToday: shouldStart ? prev.sessionsUsedToday + 1 : prev.sessionsUsedToday,
+          ledgerEntries: [...newEntries, ...prev.ledgerEntries].slice(0, 40),
+          activityLogs: [
+            {
+              id: `dep-${Date.now()}`,
+              time: t,
+              pair: 'DEPOSIT',
+              route: `${cryptoLabel} → ${nextPlanName}`,
+              spread: bonusCredited > 0 ? `+$${bonusCredited.toFixed(2)} bonus` : 'Confirmed',
+              note: `+$${cleanAmt.toLocaleString('en-US')} deposited to Principal`,
+              pnl: cleanAmt,
+              positive: true,
+              type: 'deposit'
+            },
+            ...prev.activityLogs
+          ].slice(0, 40)
         };
       });
 
       showToast(
-        autoStarted
-          ? `Deposited $${cleanAmt.toLocaleString('en-US')} via ${cryptoLabel} · ${unlockedName} unlocked & Bot started!`
-          : `Added $${cleanAmt.toLocaleString('en-US')} via ${cryptoLabel} · ${unlockedName} tier active.`,
+        bonusCredited > 0
+          ? `Deposited $${cleanAmt.toLocaleString('en-US')} + $${bonusCredited.toFixed(2)} 15% bonus!`
+          : `Deposited $${cleanAmt.toLocaleString('en-US')} via ${cryptoLabel}.`,
         'emerald'
       );
-
       setTimeout(() => scrollToSection('#bot-runner'), 250);
-      return true;
+      return { ok: true, bonusCredited, newBalance: nextTotal, planName: nextPlanName };
     },
-    [scrollToSection, showToast, state.user?.email, state.walletBalance]
+    [hydrateFromSnapshot, requireVerifiedAuth, rpcReady, scrollToSection, serverOffsetMs, showToast, user?.email]
   );
 
-  // Manual start session (strictly blocked during running/paused/cooldown)
-  const startNewSession = useCallback(() => {
-    setState((prev) => {
-      const plan = getPlanById(prev.activePlanId) || getPlanForBalance(prev.walletBalance);
+  // Start Bot Session
+  const startNewSession = useCallback(async () => {
+    if (!requireVerifiedAuth()) return;
+    if (rpcReady) {
+      const { data: snap, error } = await startBotSessionRpc();
+      if (!error && snap) {
+        hydrateFromSnapshot(snap);
+        showToast('AI Bot session started.', 'emerald');
+        return;
+      }
+      if (!isMissingRpcError(error)) {
+        showToast(error?.message || 'Could not start session.', 'amber');
+        return;
+      }
+      setRpcReady(false);
+    }
+
+    setLedger((prev) => {
+      const plan = getPlanById(prev.activePlanId) || getPlanForBalance(prev.principalBalance);
       if (!plan) {
         showToast('Deposit at least $100 in crypto to unlock a plan first.', 'amber');
         return prev;
       }
-      if (prev.botStatus === 'running') return prev;
-      if (prev.botStatus === 'cooldown') {
-        const rem = calcRemainingFromEpoch(prev.cooldownEndTimestamp);
-        if (rem > 0) {
-          showToast('Cooldown is locked in real time. Please wait until it finishes.', 'amber');
-          return prev;
-        }
-      }
-      if (prev.sessionsUsedToday >= plan.maxSessionsPerDay) {
-        showToast(
-          `Daily limit reached (${plan.maxSessionsPerDay}/${plan.maxSessionsPerDay}). Upgrade tier for more daily sessions.`,
-          'amber'
-        );
-        return prev;
-      }
-
+      if (prev.botStatus !== 'idle') return prev;
       const durationSec = plan.sessionMinutes * 60;
-      const endTs = Date.now() + durationSec * 1000;
-      const sessionKey = `sess-${Date.now()}-${Math.floor(Math.random() * 9999)}`;
-      const startLog = {
-        id: `start-${Date.now()}`,
-        time: nowTime(),
-        pair: 'BOT LIVE',
-        route: `${plan.name} · ${plan.sessionMinutes}m Session`,
-        spread: '8 Exchanges',
-        note: `Started session #${prev.sessionsUsedToday + 1} of ${plan.maxSessionsPerDay}`,
-        pnl: 0,
-        positive: true,
-        type: 'info'
-      };
-
-      recordBotSessionStart({
-        clientSessionKey: sessionKey,
-        planId: plan.id,
-        planName: plan.name,
-        principalUsd: prev.walletBalance,
-        durationSec,
-        profitFeePct: plan.profitFeePct
-      }).catch(() => {});
-
+      const sessionKey = `sess-${Date.now()}`;
       showToast(`${plan.name} AI Bot session started.`, 'emerald');
       return {
         ...prev,
         activePlanId: plan.id,
         botStatus: 'running',
         activeSessionKey: sessionKey,
-        sessionEndTimestamp: endTs,
+        sessionEndTimestamp: Date.now() + serverOffsetMs + durationSec * 1000,
         sessionRemainingSec: durationSec,
         sessionDurationSec: durationSec,
         sessionPnl: 0,
         sessionTrades: 0,
         sessionSeries: [buildAnchorPoint(durationSec)],
-        lastSessionMeta: null,
-        cooldownEndTimestamp: null,
-        cooldownRemainingSec: 0,
-        sessionsUsedToday: prev.sessionsUsedToday + 1,
-        activityLogs: [startLog, ...prev.activityLogs].slice(0, 40)
+        sessionsUsedToday: prev.sessionsUsedToday + 1
       };
     });
-  }, [showToast]);
+  }, [hydrateFromSnapshot, requireVerifiedAuth, rpcReady, serverOffsetMs, showToast]);
 
-  const pauseBot = useCallback(() => {
-    setState((prev) => {
-      if (prev.botStatus !== 'running') return prev;
-      const remaining = calcRemainingFromEpoch(prev.sessionEndTimestamp);
-      if (remaining <= 0) {
-        return settleSessionState(prev);
+  const pauseBot = useCallback(async () => {
+    if (!requireVerifiedAuth()) return;
+    if (ledger.botStatus !== 'running') return;
+
+    if (rpcReady && ledger.activeSessionKey) {
+      const { data: snap, error } = await pauseBotSessionRpc({
+        clientSessionKey: ledger.activeSessionKey,
+        grossPnl: ledger.sessionPnl,
+        totalFills: ledger.sessionTrades,
+        seriesJson: ledger.sessionSeries
+      });
+      if (!error && snap) {
+        hydrateFromSnapshot(snap);
+        showToast('AI Bot paused. Withdrawals unlocked between sessions.', 'cyan');
+        return;
       }
+    }
+
+    setLedger((prev) => {
+      if (prev.botStatus !== 'running') return prev;
+      const remaining = calcRemainingFromEpoch(prev.sessionEndTimestamp, serverOffsetMs);
       return {
         ...prev,
         botStatus: 'paused',
         sessionEndTimestamp: null,
-        sessionRemainingSec: remaining,
-        activityLogs: [
-          {
-            id: `pause-${Date.now()}`,
-            time: nowTime(),
-            pair: 'SYSTEM',
-            route: 'Bot Paused',
-            spread: 'Withdrawals Open',
-            note: 'Session paused. You may resume or withdraw principal now.',
-            pnl: 0,
-            positive: true,
-            type: 'info'
-          },
-          ...prev.activityLogs
-        ].slice(0, 40)
+        sessionRemainingSec: Math.max(1, remaining)
       };
     });
     showToast('AI Bot paused. Withdrawals unlocked between sessions.', 'cyan');
-  }, [showToast]);
+  }, [
+    hydrateFromSnapshot,
+    ledger.activeSessionKey,
+    ledger.botStatus,
+    ledger.sessionPnl,
+    ledger.sessionSeries,
+    ledger.sessionTrades,
+    requireVerifiedAuth,
+    rpcReady,
+    serverOffsetMs,
+    showToast
+  ]);
 
-  const resumeBot = useCallback(() => {
-    setState((prev) => {
+  const resumeBot = useCallback(async () => {
+    if (!requireVerifiedAuth()) return;
+    if (ledger.botStatus !== 'paused') return;
+
+    if (rpcReady && ledger.activeSessionKey) {
+      const { data: snap, error } = await resumeBotSessionRpc({
+        clientSessionKey: ledger.activeSessionKey
+      });
+      if (!error && snap) {
+        hydrateFromSnapshot(snap);
+        showToast('AI Bot resumed.', 'emerald');
+        return;
+      }
+    }
+
+    setLedger((prev) => {
       if (prev.botStatus !== 'paused') return prev;
-      const remaining = Math.max(1, prev.sessionRemainingSec || 1);
-      const nextEndTs = Date.now() + remaining * 1000;
+      const rem = Math.max(1, prev.sessionRemainingSec || 1);
       return {
         ...prev,
         botStatus: 'running',
-        sessionEndTimestamp: nextEndTs,
-        sessionRemainingSec: remaining,
-        activityLogs: [
-          {
-            id: `resume-${Date.now()}`,
-            time: nowTime(),
-            pair: 'SYSTEM',
-            route: 'Bot Resumed',
-            spread: 'Live',
-            note: 'Continuing active spread scan.',
-            pnl: 0,
-            positive: true,
-            type: 'info'
-          },
-          ...prev.activityLogs
-        ].slice(0, 40)
+        sessionEndTimestamp: Date.now() + serverOffsetMs + rem * 1000,
+        sessionRemainingSec: rem
       };
     });
     showToast('AI Bot resumed.', 'emerald');
-  }, [showToast]);
+  }, [hydrateFromSnapshot, ledger.activeSessionKey, ledger.botStatus, requireVerifiedAuth, rpcReady, serverOffsetMs, showToast]);
 
+  // Withdraw funds — ALWAYS deducts realized_profit_balance FIRST, then principal_balance
   const withdrawFunds = useCallback(
-    (amount, method = 'USDT (TRC-20)', destination = '', contactEmail = '') => {
-      const cleanAmt = Number(amount);
-      if (state.botStatus === 'running') {
+    async (amount, method = 'USDT (TRC-20)', destination = '', contactEmail = '') => {
+      if (!requireVerifiedAuth()) return { ok: false, error: 'Verification required' };
+      if (ledger.botStatus === 'running') {
         showToast('Pause the bot or wait for the active session timer to finish before withdrawing.', 'amber');
-        return false;
+        return { ok: false, error: 'Withdrawal locked while bot is running.' };
       }
+
+      const cleanAmt = Number(Number(amount).toFixed(2));
       if (!Number.isFinite(cleanAmt) || cleanAmt <= 0) {
         showToast('Enter a valid withdrawal amount.', 'rose');
-        return false;
+        return { ok: false, error: 'Invalid withdrawal amount.' };
       }
-      if (cleanAmt > state.walletBalance) {
-        showToast('Insufficient settled principal balance.', 'rose');
-        return false;
+      if (cleanAmt > availableToWithdraw) {
+        showToast('Insufficient available balance.', 'rose');
+        return { ok: false, error: 'Insufficient available balance.' };
       }
 
-      const netMeta =
-        CRYPTO_NETWORKS.find((n) => n.label === method) || CRYPTO_NETWORKS[0];
-      const emailToSave = (contactEmail || state.user?.email || '').trim();
+      const netMeta = CRYPTO_NETWORKS.find((n) => n.label === method) || CRYPTO_NETWORKS[0];
+      const emailToSave = (contactEmail || user?.email || '').trim();
 
-      // Persist withdrawal request in Supabase
-      recordWithdrawalRequest({
-        amountUsd: cleanAmt,
-        planId: state.activePlanId || getPlanForBalance(state.walletBalance)?.id || null,
-        asset: netMeta.asset,
-        network: netMeta.network,
-        networkLabel: netMeta.label,
-        walletAddress: destination,
-        email: emailToSave
-      }).catch(() => {});
+      if (rpcReady) {
+        const { data, error } = await requestWithdrawalRpc({
+          amountUsd: cleanAmt,
+          asset: netMeta.asset,
+          network: netMeta.network,
+          networkLabel: netMeta.label,
+          walletAddress: destination,
+          email: emailToSave
+        });
 
-      setState((prev) => {
-        const nextBalance = Number((prev.walletBalance - cleanAmt).toFixed(2));
-        const nextPlan = getPlanForBalance(nextBalance);
-        const t = nowTime();
+        if (!error && data?.snapshot) {
+          hydrateFromSnapshot(data.snapshot);
+          const fromProfit = Number(data.from_profit || 0);
+          const fromPrincipal = Number(data.from_principal || 0);
+          showToast(
+            `Withdrew $${cleanAmt.toFixed(2)} (${
+              fromProfit > 0 ? `$${fromProfit.toFixed(2)} profit` : ''
+            }${fromProfit > 0 && fromPrincipal > 0 ? ' + ' : ''}${
+              fromPrincipal > 0 ? `$${fromPrincipal.toFixed(2)} principal` : ''
+            }).`,
+            'cyan'
+          );
+          return { ok: true, fromProfit, fromPrincipal };
+        }
 
-        const tx = {
-          id: `tx-w-${Date.now()}`,
-          type: 'withdraw',
-          amount: -cleanAmt,
-          method,
-          note: destination ? `To ${destination}` : 'Crypto withdrawal',
-          time: t
-        };
+        if (!isMissingRpcError(error)) {
+          showToast(error?.message || 'Withdrawal failed.', 'rose');
+          return { ok: false, error: error?.message || 'Withdrawal failed.' };
+        }
+        setRpcReady(false);
+      }
 
-        const log = {
-          id: `wd-${Date.now()}`,
-          time: t,
-          pair: 'WITHDRAW',
-          route: `${method}`,
-          spread: nextPlan ? `${nextPlan.name} active` : 'No active plan',
-          note: `Withdrew $${cleanAmt.toLocaleString('en-US')} · Principal $${nextBalance.toLocaleString('en-US')}`,
-          pnl: -cleanAmt,
-          positive: false,
-          type: 'withdraw'
-        };
+      // Fallback double-entry profit-first deduction
+      let fromProfit = 0;
+      let fromPrincipal = 0;
+      setLedger((prev) => {
+        fromProfit = Number(Math.min(cleanAmt, prev.realizedProfitBalance).toFixed(2));
+        fromPrincipal = Number((cleanAmt - fromProfit).toFixed(2));
+        const nextProfit = Number((prev.realizedProfitBalance - fromProfit).toFixed(2));
+        const nextPrincipal = Number((prev.principalBalance - fromPrincipal).toFixed(2));
+        const nextPlan = getPlanForBalance(nextPrincipal);
+        const newEntries = [];
+
+        if (fromProfit > 0) {
+          newEntries.push({
+            id: `le-wp-${Date.now()}`,
+            entry_type: 'withdraw_profit',
+            bucket: 'realized_profit',
+            direction: 'debit',
+            amount: fromProfit,
+            signed_amount: -fromProfit,
+            balance_after_principal: nextPrincipal,
+            balance_after_profit: nextProfit,
+            balance_after_bonus: prev.bonusBalance,
+            note: `Crypto withdrawal from realized profit via ${method}`,
+            created_at: new Date().toISOString()
+          });
+        }
+        if (fromPrincipal > 0) {
+          newEntries.push({
+            id: `le-wc-${Date.now() + 1}`,
+            entry_type: 'withdraw_principal',
+            bucket: 'principal',
+            direction: 'debit',
+            amount: fromPrincipal,
+            signed_amount: -fromPrincipal,
+            balance_after_principal: nextPrincipal,
+            balance_after_profit: nextProfit,
+            balance_after_bonus: prev.bonusBalance,
+            note: `Crypto withdrawal from principal via ${method}`,
+            created_at: new Date().toISOString()
+          });
+        }
 
         return {
           ...prev,
-          walletBalance: nextBalance,
+          realizedProfitBalance: nextProfit,
+          principalBalance: nextPrincipal,
           activePlanId: nextPlan?.id || null,
-          activityLogs: [log, ...prev.activityLogs].slice(0, 40),
-          transactions: [tx, ...prev.transactions].slice(0, 30)
+          ledgerEntries: [...newEntries, ...prev.ledgerEntries].slice(0, 40),
+          activityLogs: [
+            {
+              id: `wd-${Date.now()}`,
+              time: nowTime(),
+              pair: 'WITHDRAW',
+              route: `${method}`,
+              spread: nextPlan ? `${nextPlan.name} active` : 'No active plan',
+              note: `Withdrew $${cleanAmt.toFixed(2)} ($${fromProfit.toFixed(2)} profit, $${fromPrincipal.toFixed(2)} principal)`,
+              pnl: -cleanAmt,
+              positive: false,
+              type: 'withdraw'
+            },
+            ...prev.activityLogs
+          ].slice(0, 40)
         };
       });
 
-      showToast(`Withdrew $${cleanAmt.toLocaleString('en-US')} via ${method}.`, 'cyan');
-      return true;
+      showToast(`Withdrew $${cleanAmt.toFixed(2)} via ${method}.`, 'cyan');
+      return { ok: true, fromProfit, fromPrincipal };
     },
-    [showToast, state.activePlanId, state.botStatus, state.user?.email, state.walletBalance]
+    [
+      availableToWithdraw,
+      hydrateFromSnapshot,
+      ledger.botStatus,
+      requireVerifiedAuth,
+      rpcReady,
+      showToast,
+      user?.email
+    ]
   );
 
-  const loginUser = useCallback(
-    (trader) => {
-      setState((prev) => ({ ...prev, user: trader }));
+  const refreshAuthStatus = useCallback(async () => {
+    if (!supabase) return { verified: false, error: new Error('Supabase is not configured.') };
+    const { data, error } = await supabase.auth.refreshSession();
+    if (error) return { verified: false, error };
+    const authUser = data?.user || data?.session?.user || null;
+    if (authUser && isEmailVerifiedUser(authUser)) {
+      const formatted = formatUserObject(authUser);
+      setUser(formatted);
+      setUnverifiedEmail(null);
       setAuthModal(null);
-      showToast(`Signed in as ${trader.name}.`, 'emerald');
-    },
-    [showToast]
-  );
-
-  const logoutUser = useCallback(() => {
-    if (supabase) {
-      supabase.auth.signOut().catch(() => {});
+      await loadVerifiedAccount(formatted);
+      showToast('Email verified! Your account is now active.', 'emerald');
+      return { verified: true, error: null };
     }
-    setState((prev) => ({ ...prev, user: null }));
+    return { verified: false, error: null };
+  }, [loadVerifiedAccount, showToast]);
+
+  const logoutUser = useCallback(async () => {
+    if (supabase) {
+      await supabase.auth.signOut().catch(() => {});
+    }
+    setUser(null);
+    setUnverifiedEmail(null);
+    setLedger(createEmptyLedgerState());
+    setAuthModal(null);
+    setDepositModal((prev) => ({ ...prev, open: false }));
+    setWithdrawModalOpen(false);
     showToast('Signed out of Funding ai.', 'cyan');
   }, [showToast]);
 
-  const resetAccount = useCallback(() => {
-    prevLiveRef.current = 0;
-    setState((prev) => ({
-      ...DEFAULT_PERSISTED,
-      user: prev.user
-    }));
-    setLastTick({ id: 0, dir: null, delta: 0 });
-    try {
-      window.localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // ignore
-    }
-    showToast('Account balance, chart history, and session logs cleared.', 'cyan');
-  }, [showToast]);
-
   const value = {
-    ...state,
-    principalBalance: state.walletBalance,
-    liveBalance,
+    // Ledger & balances (canonical double-entry values)
+    ...ledger,
+    walletBalance: availableToWithdraw, // backward-compatible alias = principal + realized profit
+    realizedProfit: ledger.realizedProfitBalance,
+    activeSessionUnrealizedPnl,
     sessionFeeEstimate,
-    sessionNetAfterFee,
+    sessionNetAfterFee: activeSessionUnrealizedPnl,
+    availableToWithdraw,
+    totalEquity,
+    liveBalance: totalEquity,
+    // Derived visibility & bonus flags
+    hasStartedOrDeposited,
+    isBonusOfferActive,
+    bonusRemainingSec,
+    bonusRate: BONUS_RATE,
+    // Auth state
+    user,
+    isVerifiedUser,
+    unverifiedEmail,
+    setUnverifiedEmail,
+    authLoading,
     lastTick,
     activePlan,
+    rpcReady,
+    // Modals & UI helpers
     authModal,
     depositModal,
     withdrawModalOpen,
@@ -937,14 +1435,15 @@ export function FundingProvider({ children }) {
     closeInfoModal,
     openAuthModal,
     closeAuthModal,
+    dismissThanksBanner,
+    // Actions
     depositFunds,
     startNewSession,
     pauseBot,
     resumeBot,
     withdrawFunds,
-    loginUser,
-    logoutUser,
-    resetAccount
+    refreshAuthStatus,
+    logoutUser
   };
 
   return <FundingContext.Provider value={value}>{children}</FundingContext.Provider>;

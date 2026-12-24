@@ -10,8 +10,7 @@ export default function Footer() {
     openWithdrawModal,
     openCompareModal,
     openAuthModal,
-    openInfoModal,
-    resetAccount
+    openInfoModal
   } = useFunding();
 
   const handleFooterLink = (link) => {
@@ -33,9 +32,6 @@ export default function Footer() {
         break;
       case 'info':
         openInfoModal(link.target);
-        break;
-      case 'reset':
-        resetAccount();
         break;
       default:
         break;

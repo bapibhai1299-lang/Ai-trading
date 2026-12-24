@@ -21,7 +21,9 @@ export default function DepositModal() {
   const {
     depositModal,
     closeDepositModal,
-    walletBalance,
+    principalBalance,
+    isBonusOfferActive,
+    bonusRemainingSec,
     user,
     depositFunds
   } = useFunding();
@@ -51,12 +53,16 @@ export default function DepositModal() {
   }, [depositModal.open, depositModal.presetAmount, user?.email]);
 
   const numericAmount = Number(amountInput) || 0;
-  const projectedBalance = walletBalance + Math.max(0, numericAmount);
-  const projectedPlan = getPlanForBalance(projectedBalance);
+  const projectedPrincipal = principalBalance + Math.max(0, numericAmount);
+  const projectedPlan = getPlanForBalance(projectedPrincipal);
+  const bonusPreview =
+    isBonusOfferActive && numericAmount >= 100
+      ? Number((numericAmount * 0.15).toFixed(2))
+      : 0;
   const selectedNetwork =
     CRYPTO_NETWORKS.find((n) => n.id === networkId) || CRYPTO_NETWORKS[0];
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (numericAmount < 100) {
       setError('Minimum deposit is $100 to open the Core plan.');
@@ -65,18 +71,19 @@ export default function DepositModal() {
     setError('');
     setSubmitting(true);
 
-    setTimeout(() => {
-      const ok = depositFunds(numericAmount, selectedNetwork.label, contactEmail);
-      setSubmitting(false);
-      if (ok) {
-        setDoneInfo({
-          amount: numericAmount,
-          method: selectedNetwork.label,
-          planName: projectedPlan?.name || 'Core',
-          newBalance: projectedBalance
-        });
-      }
-    }, 550);
+    const res = await depositFunds(numericAmount, selectedNetwork.label, contactEmail);
+    setSubmitting(false);
+    if (res?.ok) {
+      setDoneInfo({
+        amount: numericAmount,
+        bonusCredited: res.bonusCredited || 0,
+        method: selectedNetwork.label,
+        planName: res.planName || projectedPlan?.name || 'Core',
+        newBalance: res.newBalance ?? projectedPrincipal
+      });
+    } else if (res?.error) {
+      setError(res.error);
+    }
   };
 
   return (
@@ -131,9 +138,15 @@ export default function DepositModal() {
 
                 <div className="mt-6 rounded-2xl bg-[#070B13] border border-white/[0.08] p-4 space-y-2 text-xs font-mono">
                   <div className="flex justify-between">
-                    <span className="text-coolGray">Wallet Balance</span>
+                    <span className="text-coolGray">Total Equity</span>
                     <span className="text-[#00E599] font-bold">${formatMoney(doneInfo.newBalance)}</span>
                   </div>
+                  {doneInfo.bonusCredited > 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-coolGray">15% First-Login Bonus</span>
+                      <span className="text-[#00B8FF] font-bold">+${formatMoney(doneInfo.bonusCredited)}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between">
                     <span className="text-coolGray">Active Plan</span>
                     <span className="text-white font-semibold">{doneInfo.planName}</span>
@@ -254,12 +267,26 @@ export default function DepositModal() {
                     )}
                   </div>
                   <div className="text-right shrink-0">
-                    <p className="text-[10.5px] font-mono text-coolGray">New Balance</p>
+                    <p className="text-[10.5px] font-mono text-coolGray">New Principal</p>
                     <p className="font-mono text-base font-bold text-[#00E599] tabular-nums">
-                      ${formatMoney(projectedBalance, 0)}
+                      ${formatMoney(projectedPrincipal, 0)}
                     </p>
+                    {bonusPreview > 0 && (
+                      <p className="text-[10.5px] font-mono text-[#00B8FF] font-semibold">
+                        +${formatMoney(bonusPreview)} bonus
+                      </p>
+                    )}
                   </div>
                 </div>
+
+                {isBonusOfferActive && (
+                  <div className="rounded-xl bg-[#00E599]/10 border border-[#00E599]/35 px-3.5 py-2.5 flex items-center justify-between text-xs font-mono">
+                    <span className="text-[#00E599] font-bold">+15% Extra Bonus Active</span>
+                    <span className="text-white tabular-nums">
+                      {Math.floor(bonusRemainingSec / 60)}m {String(bonusRemainingSec % 60).padStart(2, '0')}s left
+                    </span>
+                  </div>
+                )}
 
                 {/* Crypto-Only Asset / Network Selector */}
                 <div>
