@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { motion, AnimatePresence, useScroll, useSpring } from 'framer-motion';
-import { Menu, X, ArrowRight, LogOut, Wallet, Sparkles } from 'lucide-react';
+import { Menu, X, ArrowRight, LogOut, Wallet, Sparkles, ShieldCheck } from 'lucide-react';
 import BrandLogo from './BrandLogo.jsx';
 import { useFunding } from '../context/FundingContext.jsx';
 import { formatMoney } from '../data/fundingData.js';
@@ -20,13 +20,14 @@ export default function Navbar() {
     realizedProfitBalance,
     totalEquity,
     activeSessionUnrealizedPnl,
-    isVerifiedUser,
-    unverifiedEmail,
+    isSignedIn,
+    isAdmin,
     lastTick,
     activePlan,
     botStatus,
     user,
     openAuthModal,
+    openAdminModal,
     logoutUser,
     openDepositModal,
     openWithdrawModal,
@@ -79,7 +80,7 @@ export default function Navbar() {
     }
   };
 
-  const hasFunds = isVerifiedUser && (principalBalance > 0 || realizedProfitBalance > 0 || totalEquity > 0);
+  const hasFunds = isSignedIn && (principalBalance > 0 || realizedProfitBalance > 0 || totalEquity > 0);
   const isSessionLive = botStatus === 'running' || botStatus === 'paused';
 
   const pillBorderClass =
@@ -177,15 +178,18 @@ export default function Navbar() {
                 </button>
               )}
 
-              {user && !isVerifiedUser ? (
+              {isAdmin && (
                 <button
                   type="button"
-                  onClick={() => openAuthModal('verify')}
-                  className="px-4 py-2 text-[13px] font-semibold text-amber-300 rounded-full border border-amber-400/40 bg-amber-400/10 hover:bg-amber-400/20 transition-all"
+                  onClick={openAdminModal}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-mono font-semibold text-[#00B8FF] rounded-full border border-[#00B8FF]/35 bg-[#00B8FF]/10 hover:bg-[#00B8FF]/20 transition-all"
                 >
-                  Verify Email
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  Admin Queue
                 </button>
-              ) : user && isVerifiedUser ? (
+              )}
+
+              {user ? (
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -222,7 +226,7 @@ export default function Navbar() {
 
               <button
                 type="button"
-                onClick={() => openDepositModal(activePlan?.deposit || 1000)}
+                onClick={() => openDepositModal(activePlan?.deposit || 10)}
                 className="btn-shimmer group inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-[#00E599] hover:bg-[#19f0a7] text-[#04110C] text-[13px] font-bold shadow-[0_0_24px_rgba(0,229,153,0.35)] hover:shadow-[0_0_36px_rgba(0,229,153,0.55)] transition-all active:scale-[0.97]"
               >
                 <span>{hasFunds ? 'Add Deposit' : 'Deposit'}</span>
@@ -246,7 +250,7 @@ export default function Navbar() {
               )}
               <button
                 type="button"
-                onClick={() => openDepositModal(activePlan?.deposit || 100)}
+                onClick={() => openDepositModal(activePlan?.deposit || 10)}
                 className="px-3.5 py-2 rounded-full bg-[#00E599] text-[#04110C] text-xs font-bold shadow-[0_0_16px_rgba(0,229,153,0.3)]"
               >
                 Deposit
@@ -320,18 +324,21 @@ export default function Navbar() {
                 </button>
               )}
 
-              {user && !isVerifiedUser ? (
+              {isAdmin && (
                 <button
                   type="button"
                   onClick={() => {
                     setMobileOpen(false);
-                    openAuthModal('verify');
+                    openAdminModal();
                   }}
-                  className="w-full py-3.5 rounded-full border border-amber-400/40 bg-amber-400/10 text-amber-300 font-semibold text-sm"
+                  className="w-full flex items-center justify-center gap-2 py-3 rounded-full border border-[#00B8FF]/35 bg-[#00B8FF]/10 text-[#00B8FF] font-mono text-xs font-bold"
                 >
-                  Verify Email ({unverifiedEmail || user.email})
+                  <ShieldCheck className="w-4 h-4" />
+                  Admin Queue
                 </button>
-              ) : user && isVerifiedUser ? (
+              )}
+
+              {user ? (
                 <div className="flex items-center justify-between px-4 py-3 rounded-2xl bg-[#0F1420] border border-[#00E599]/30">
                   <div className="flex items-center gap-3 min-w-0">
                     <span className="w-8 h-8 rounded-full bg-gradient-to-br from-[#00E599] to-[#00B8FF] text-[#07090E] text-sm font-bold flex items-center justify-center shrink-0">
@@ -370,7 +377,7 @@ export default function Navbar() {
                 type="button"
                 onClick={() => {
                   setMobileOpen(false);
-                  openDepositModal(activePlan?.deposit || 1000);
+                  openDepositModal(activePlan?.deposit || 10);
                 }}
                 className="w-full flex items-center justify-center gap-2 py-3.5 rounded-full bg-[#00E599] text-[#04110C] font-bold text-sm shadow-emerald-glow"
               >

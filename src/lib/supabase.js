@@ -22,11 +22,6 @@ export function getAuthRedirectUrl() {
   return `${window.location.origin}/auth/callback`;
 }
 
-export function isEmailVerifiedUser(authUser) {
-  if (!authUser) return false;
-  return Boolean(authUser.email_confirmed_at || authUser.confirmed_at);
-}
-
 export async function getCurrentUserId() {
   if (!supabase) return null;
   try {
@@ -58,7 +53,7 @@ export async function submitInquiry({ fullName, email, topic, message, source = 
 }
 
 // ============================================================================
-// Server-side Double-Entry Ledger & Bonus RPCs (Require Verified Auth Session)
+// Server-side Double-Entry Ledger, Direct Deposit & Admin Review RPCs
 // ============================================================================
 export async function fetchWalletSnapshot() {
   if (!supabase) return { data: null, error: new Error('Supabase is not configured.') };
@@ -72,14 +67,56 @@ export async function initFirstLoginBonusRpc() {
   return { data, error };
 }
 
-export async function depositWithBonusRpc({ amountUsd, asset, network, networkLabel, email }) {
+export async function createPendingDepositRpc({
+  amountUsd,
+  asset,
+  network,
+  networkLabel,
+  receivingAddress,
+  txHash,
+  idempotencyKey
+}) {
   if (!supabase) return { data: null, error: new Error('Supabase is not configured.') };
-  const { data, error } = await supabase.rpc('record_deposit_with_bonus', {
+  const { data, error } = await supabase.rpc('create_pending_deposit', {
     p_amount_usd: Number(Number(amountUsd).toFixed(2)),
     p_asset: String(asset || 'USDT').slice(0, 16),
-    p_network: String(network || 'TRC-20').slice(0, 32),
-    p_network_label: String(networkLabel || 'USDT (TRC-20)').slice(0, 64),
-    p_email: email ? String(email).trim().toLowerCase().slice(0, 254) : null
+    p_network: String(network || 'BSC').slice(0, 32),
+    p_network_label: String(networkLabel || 'BSC (BNB Smart Chain)').slice(0, 64),
+    p_receiving_address: String(receivingAddress || '').slice(0, 128),
+    p_tx_hash: txHash ? String(txHash).trim().slice(0, 160) : null,
+    p_idempotency_key: idempotencyKey || null
+  });
+  return { data, error };
+}
+
+export async function listPendingDepositsAdminRpc() {
+  if (!supabase) return { data: null, error: new Error('Supabase is not configured.') };
+  const { data, error } = await supabase.rpc('list_pending_deposits_admin');
+  return { data, error };
+}
+
+export async function approveDepositRpc(depositId) {
+  if (!supabase) return { data: null, error: new Error('Supabase is not configured.') };
+  const { data, error } = await supabase.rpc('approve_deposit', {
+    p_deposit_id: depositId
+  });
+  return { data, error };
+}
+
+export async function rejectDepositRpc(depositId, reason = 'Payment not verified') {
+  if (!supabase) return { data: null, error: new Error('Supabase is not configured.') };
+  const { data, error } = await supabase.rpc('reject_deposit', {
+    p_deposit_id: depositId,
+    p_reason: reason
+  });
+  return { data, error };
+}
+
+export async function updateWithdrawalStatusAdminRpc(withdrawalId, status) {
+  if (!supabase) return { data: null, error: new Error('Supabase is not configured.') };
+  const { data, error } = await supabase.rpc('update_withdrawal_status_admin', {
+    p_withdrawal_id: withdrawalId,
+    p_status: status
   });
   return { data, error };
 }
@@ -126,16 +163,18 @@ export async function requestWithdrawalRpc({
   network,
   networkLabel,
   walletAddress,
-  email
+  email,
+  idempotencyKey
 }) {
   if (!supabase) return { data: null, error: new Error('Supabase is not configured.') };
   const { data, error } = await supabase.rpc('request_withdrawal', {
     p_amount_usd: Number(Number(amountUsd).toFixed(2)),
     p_asset: String(asset || 'USDT').slice(0, 16),
-    p_network: String(network || 'TRC-20').slice(0, 32),
-    p_network_label: String(networkLabel || 'USDT (TRC-20)').slice(0, 64),
+    p_network: String(network || 'BSC').slice(0, 32),
+    p_network_label: String(networkLabel || 'BSC (BNB Smart Chain)').slice(0, 64),
     p_wallet_address: walletAddress ? String(walletAddress).trim().slice(0, 200) : null,
-    p_email: email ? String(email).trim().toLowerCase().slice(0, 254) : null
+    p_email: email ? String(email).trim().toLowerCase().slice(0, 254) : null,
+    p_idempotency_key: idempotencyKey || null
   });
   return { data, error };
 }

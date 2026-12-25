@@ -17,6 +17,7 @@ import LoginPage from './components/LoginPage.jsx';
 import DepositModal from './components/DepositModal.jsx';
 import WithdrawModal from './components/WithdrawModal.jsx';
 import ComparePlansModal from './components/ComparePlansModal.jsx';
+import AdminQueueModal from './components/AdminQueueModal.jsx';
 import InfoModal from './components/InfoModal.jsx';
 import SupportWidget from './components/SupportWidget.jsx';
 import ToastBanner from './components/ToastBanner.jsx';
@@ -51,6 +52,7 @@ function AppShell() {
       <DepositModal />
       <WithdrawModal />
       <ComparePlansModal />
+      <AdminQueueModal />
       <InfoModal />
 
       {/* Full-Screen LineSpiral WebGL2 Login / Sign Up View */}

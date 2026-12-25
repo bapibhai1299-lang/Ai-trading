@@ -48,8 +48,8 @@ export default function PlansSection() {
               Your deposit opens your plan
             </h2>
             <p className="mt-3 text-coolGray max-w-2xl text-[15px] sm:text-base">
-              No subscription and no plan to buy. Deposit $100 and Core opens; deposit more and a
-              higher AI Bot tier unlocks automatically.
+              No subscription and no plan to buy. Deposit $10 and Starter opens; upgrade anytime to
+              Core ($100), Prime, Private, Elite, or Sovereign.
             </p>
           </div>
 
@@ -96,13 +96,13 @@ export default function PlansSection() {
           </motion.div>
         )}
 
-        {/* 5-Column Tier Plan Cards (Desktop 5 cols, Tablet 3, Mobile horizontal/stacked) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        {/* 6-Column Tier Plan Cards (Starter $10 through Sovereign $10,000) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
           {PLANS.map((plan, idx) => {
             const isCurrent = activePlan?.id === plan.id;
             const isUnlocked = principalBalance >= plan.deposit;
             const isRecommended = plan.id === 'private';
-            const bonusAmt = Math.round(plan.deposit * 0.15);
+            const bonusAmt = Number((plan.deposit * 0.15).toFixed(plan.deposit < 100 ? 2 : 0));
 
             return (
               <motion.div

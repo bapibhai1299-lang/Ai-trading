@@ -106,7 +106,7 @@ export default function BotRunnerSection() {
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={() => openDepositModal(activePlan?.deposit || 1000)}
+              onClick={() => openDepositModal(activePlan?.deposit || 10)}
               className="btn-shimmer inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-[#00E599] text-[#04110C] text-xs font-bold shadow-[0_0_20px_rgba(0,229,153,0.3)]"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -176,7 +176,7 @@ export default function BotRunnerSection() {
               <span className="text-[11px] font-mono text-coolGray">
                 Plan:{' '}
                 <strong className="text-white">
-                  {activePlan ? `${activePlan.name} ($${activePlan.deposit.toLocaleString('en-US')})` : 'None (Deposit $100+)'}
+                  {activePlan ? `${activePlan.name} ($${activePlan.deposit.toLocaleString('en-US')})` : 'None (Deposit $10+)'}
                 </strong>
               </span>
               <span
@@ -297,11 +297,11 @@ export default function BotRunnerSection() {
                 {!activePlan && (
                   <button
                     type="button"
-                    onClick={() => openDepositModal(100)}
+                    onClick={() => openDepositModal(10)}
                     className="btn-shimmer inline-flex items-center gap-2 px-5 py-3 rounded-full bg-[#00E599] text-[#04110C] text-sm font-bold shadow-emerald-glow"
                   >
                     <Sparkles className="w-4 h-4" />
-                    <span>Deposit $100 &amp; Auto-Start Bot</span>
+                    <span>Deposit $10 &amp; Auto-Start Bot</span>
                   </button>
                 )}
 

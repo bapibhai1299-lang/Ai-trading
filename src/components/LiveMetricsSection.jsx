@@ -5,7 +5,7 @@ import { DEPOSIT_COINS } from '../data/fundingData.js';
 const METRICS = [
   { icon: Layers, value: '8 Venues', label: 'Crypto Exchanges Scanned', accent: '#00E599' },
   { icon: Coins, value: '10 Coins', label: 'Supported Deposit Assets', accent: '#00B8FF' },
-  { icon: Timer, value: '20–40 min', label: 'Configurable Tier Sessions', accent: '#00E599' },
+  { icon: Timer, value: '15–40 min', label: 'Configurable Tier Sessions', accent: '#00E599' },
   { icon: ShieldCheck, value: '0% Lockup', label: 'Withdraw Between Sessions', accent: '#00B8FF' }
 ];
 

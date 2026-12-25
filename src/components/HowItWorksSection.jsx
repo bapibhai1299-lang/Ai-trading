@@ -11,10 +11,10 @@ export default function HowItWorksSection() {
   const steps = [
     {
       num: '01',
-      title: 'Deposit from $100',
+      title: 'Deposit from $10',
       description:
-        'Choose USDT (TRC-20 / ERC-20), BTC, ETH, SOL, or 10 supported crypto assets. What you deposit automatically opens your matching AI Bot plan.',
-      onAction: () => openDepositModal(100),
+        'Choose BSC, ETH, SOL, TRX, ARB, BASE, or BTC via direct Trust Wallet transfer. What you deposit unlocks Starter ($10) through Sovereign ($10,000).',
+      onAction: () => openDepositModal(10),
       visual: (
         <div className="flex flex-col items-center justify-center h-full gap-3">
           <div className="flex items-center -space-x-2">
@@ -31,7 +31,7 @@ export default function HowItWorksSection() {
               +5
             </span>
           </div>
-          <span className="font-mono text-xs text-coolGray">From $100</span>
+          <span className="font-mono text-xs text-coolGray">From $10</span>
         </div>
       )
     },
@@ -53,7 +53,7 @@ export default function HowItWorksSection() {
     },
     {
       num: '03',
-      title: 'Runs 20 to 40 minutes',
+      title: 'Runs 15 to 40 minutes',
       description:
         'The bot scans 8 exchanges in real time and executes entries only when the spread beats the combined fee threshold.',
       onAction: () => scrollToSection('#bot-runner'),
@@ -88,7 +88,7 @@ export default function HowItWorksSection() {
       num: '04',
       title: 'A pause, then again',
       description:
-        'From an 11 h pause on Core to 1 h on Sovereign. Withdraw part or all of your balance anytime between sessions.',
+        'From a 12 h pause on Starter to 1 h on Sovereign. Withdraw part or all of your balance anytime between sessions.',
       onAction: () => openWithdrawModal(),
       visual: (
         <div className="flex flex-col items-center justify-center h-full gap-2">
@@ -134,7 +134,7 @@ export default function HowItWorksSection() {
             onClick={() => scrollToSection('#plans')}
             className="self-start sm:self-auto inline-flex items-center gap-1.5 text-sm font-medium text-white/90 hover:text-[#00E599] transition-colors group"
           >
-            <span>See all 5 plans</span>
+            <span>See all 6 plans</span>
             <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
           </button>
         </motion.div>

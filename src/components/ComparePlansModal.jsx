@@ -60,7 +60,7 @@ export default function ComparePlansModal() {
                   Side-by-Side Matrix
                 </p>
                 <h3 className="font-display text-2xl font-bold text-white">
-                  Compare all 5 Funding ai tiers
+                  Compare all 6 Funding ai tiers
                 </h3>
               </div>
               <button
@@ -74,7 +74,7 @@ export default function ComparePlansModal() {
             </div>
 
             <div className="overflow-auto p-6">
-              <table className="w-full min-w-[780px] text-left border-collapse">
+              <table className="w-full min-w-[900px] text-left border-collapse">
                 <thead>
                   <tr className="border-b border-white/[0.08]">
                     <th className="py-3 pr-4 font-mono text-xs uppercase text-coolGray w-44">

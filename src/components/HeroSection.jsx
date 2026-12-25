@@ -14,10 +14,10 @@ import { useFunding } from '../context/FundingContext.jsx';
 import { formatCountdown, formatMoney } from '../data/fundingData.js';
 
 const TRUST_ITEMS = [
-  { icon: Wallet, label: '$100', sub: 'Minimum Deposit' },
-  { icon: Clock, label: '20–40 min', sub: 'Session Length' },
+  { icon: Wallet, label: '$10', sub: 'Minimum Deposit' },
+  { icon: Clock, label: '15–40 min', sub: 'Session Length' },
   { icon: Layers, label: '8 Exchanges', sub: 'Live Scanner' },
-  { icon: Percent, label: '0%–10%', sub: 'Fee on Profit Only' }
+  { icon: Percent, label: '0%–12%', sub: 'Fee on Profit Only' }
 ];
 
 const MINI_BARS = [34, 52, 46, 68, 58, 76, 66, 84, 72, 92, 81, 96];
@@ -94,7 +94,7 @@ export default function HeroSection() {
               className="mt-5 text-[1rem] sm:text-[1.08rem] leading-[1.68] text-coolGray max-w-xl mx-auto lg:mx-0"
             >
               No subscriptions and nothing complex to configure. Deposit from{' '}
-              <span className="font-mono text-white font-semibold">$100</span> to unlock your
+              <span className="font-mono text-white font-semibold">$10</span> to unlock your
               Funding ai Bot tier — sessions start automatically, scan{' '}
               <span className="text-white font-semibold">8 exchanges</span>, and keep your
               deposit withdrawable between sessions.
@@ -109,7 +109,7 @@ export default function HeroSection() {
             >
               <button
                 type="button"
-                onClick={() => openDepositModal(activePlan?.deposit || 1000)}
+                onClick={() => openDepositModal(activePlan?.deposit || 10)}
                 className="btn-shimmer group w-full sm:w-auto inline-flex items-center justify-center gap-2 px-7 py-3.5 rounded-full bg-[#00E599] hover:bg-[#19f0a7] text-[#04110C] text-[15px] font-bold shadow-emerald-glow hover:shadow-emerald-glow-lg transition-all active:scale-[0.97]"
               >
                 <span>{hasStartedOrDeposited ? 'Add Deposit' : 'Deposit & Auto-Start'}</span>
@@ -253,7 +253,7 @@ export default function HeroSection() {
               <div className="mt-4 grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
-                  onClick={() => openDepositModal(activePlan?.deposit || 1000)}
+                  onClick={() => openDepositModal(activePlan?.deposit || 10)}
                   className="py-2.5 px-4 rounded-xl bg-white/[0.06] hover:bg-[#00E599]/15 border border-white/10 hover:border-[#00E599]/40 text-xs font-semibold text-white transition-colors"
                 >
                   Open Deposit Modal

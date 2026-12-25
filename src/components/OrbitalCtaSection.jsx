@@ -54,7 +54,7 @@ export default function OrbitalCtaSection() {
           </div>
 
           <h2 className="relative z-10 font-display text-3xl sm:text-5xl font-bold tracking-[-0.035em] text-white">
-            Start with <span className="font-mono text-gradient-brand">$100.</span>
+            Start with <span className="font-mono text-gradient-brand">$10.</span>
           </h2>
           <p className="relative z-10 mt-4 text-coolGray max-w-xl mx-auto text-[15px] sm:text-base leading-relaxed">
             Deposit crypto, watch the AI Bot auto-start your real-time session, and withdraw what is
@@ -64,7 +64,7 @@ export default function OrbitalCtaSection() {
           <div className="relative z-10 mt-8 flex flex-col sm:flex-row items-center justify-center gap-3.5">
             <button
               type="button"
-              onClick={() => openDepositModal(100)}
+              onClick={() => openDepositModal(10)}
               className="btn-shimmer group w-full sm:w-auto inline-flex items-center justify-center gap-2 px-8 py-3.5 rounded-full bg-[#00E599] hover:bg-[#19f0a7] text-[#04110C] font-bold text-[15px] shadow-emerald-glow hover:shadow-emerald-glow-lg transition-all"
             >
               <span>Deposit &amp; Auto-Start</span>

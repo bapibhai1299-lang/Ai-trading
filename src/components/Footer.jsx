@@ -19,7 +19,7 @@ export default function Footer() {
         scrollToSection(link.target);
         break;
       case 'deposit':
-        openDepositModal(link.target || 100);
+        openDepositModal(link.target || 10);
         break;
       case 'withdraw':
         openWithdrawModal();

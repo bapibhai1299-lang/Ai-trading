@@ -265,7 +265,7 @@ export default function SessionPnlChart() {
                   ? `${formatCountdown(sessionRemainingSec)} left`
                   : lastSessionMeta?.planName
                   ? `${lastSessionMeta.planName} closed ${lastSessionMeta.completedAt}`
-                  : 'Deposit $100+ to start'}
+                  : 'Deposit $10+ to start'}
               </span>
               <span className="text-white/20">·</span>
               <span>
@@ -317,9 +317,9 @@ export default function SessionPnlChart() {
       >
         {chartPoints.length === 0 ? (
           <div className="h-[220px] flex flex-col items-center justify-center text-center px-6">
-            <p className="font-mono text-sm text-white/85">No session data recorded yet</p>
+            <p className="font-mono text-sm text-white/90">No session data recorded yet</p>
             <p className="mt-1.5 text-xs text-coolGray max-w-sm">
-              Deposit $100+ to unlock a tier and auto-start the bot — live candles and equity ticks
+              Deposit $10+ to unlock a tier and run the bot — live candles and equity ticks
               will stream right here.
             </p>
           </div>

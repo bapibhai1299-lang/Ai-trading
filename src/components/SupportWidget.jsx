@@ -7,7 +7,7 @@ import { submitInquiry } from '../lib/supabase.js';
 const QUICK_ANSWERS = [
   {
     q: 'How does deposit unlock a plan?',
-    a: '$100 opens Core, $500 Prime, $1,000 Private, $2,500 Elite, and $10,000 Sovereign — no separate subscription fee.'
+    a: '$10 opens Starter, $100 Core, $500 Prime, $1,000 Private, $2,500 Elite, and $10,000 Sovereign — no separate subscription fee.'
   },
   {
     q: 'Can I withdraw anytime?',
@@ -15,7 +15,7 @@ const QUICK_ANSWERS = [
   },
   {
     q: 'How do I start the AI bot?',
-    a: 'Click Deposit ($100+ in crypto), select your asset/network, and confirm — your tier unlocks and the real-time session auto-starts.'
+    a: 'Click Deposit ($10+ in crypto), select your network, send via Trust Wallet, and submit your payment for 5-minute verification.'
   }
 ];
 
@@ -186,7 +186,7 @@ export default function SupportWidget() {
                   type="button"
                   onClick={() => {
                     setOpen(false);
-                    openDepositModal(1000);
+                    openDepositModal(10);
                   }}
                   className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-full bg-[#00E599] text-[#04110C] text-xs font-bold"
                 >

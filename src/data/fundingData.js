@@ -1,4 +1,27 @@
+export const MIN_DEPOSIT_USD = 10;
+export const MIN_WITHDRAW_USD = 10;
+
 export const PLANS = [
+  {
+    id: 'starter',
+    name: 'Starter',
+    deposit: 10,
+    dailyAllocationPct: 25,
+    sessionMinutes: 15,
+    pauseHours: 12,
+    profitFeePct: 12,
+    maxSessionsPerDay: 1,
+    badge: 'Low-Risk Entry',
+    tagline: 'First-time guided micro plan',
+    perk: '1 guided session/day · Instant upgrade path',
+    features: [
+      '15-minute guided session',
+      '12-hour pause between sessions',
+      '12% fee on profit only',
+      '1 session a day at most',
+      'Upgrade anytime to Core ($100)'
+    ]
+  },
   {
     id: 'core',
     name: 'Core',
@@ -101,7 +124,7 @@ export const PLANS = [
   }
 ];
 
-export const DEPOSIT_PRESETS = [100, 500, 1000, 2500, 10000];
+export const DEPOSIT_PRESETS = [10, 100, 500, 1000, 2500, 10000];
 
 export function getPlanForBalance(balance) {
   const num = Number(balance) || 0;
@@ -158,19 +181,128 @@ export const DEPOSIT_COINS = [
   { symbol: 'ETH', color: '#627EEA' },
   { symbol: 'TRX', color: '#EF0027' },
   { symbol: 'SOL', color: '#14F195' },
-  { symbol: 'XRP', color: '#E2E8F0' },
-  { symbol: 'LTC', color: '#BFBBBB' },
-  { symbol: 'DOGE', color: '#C2A633' },
-  { symbol: 'BNB', color: '#F3BA2F' }
+  { symbol: 'BNB', color: '#F3BA2F' },
+  { symbol: 'ARB', color: '#28A0F0' },
+  { symbol: 'BASE', color: '#0052FF' },
+  { symbol: 'LTC', color: '#BFBBBB' }
 ];
 
+// Direct Trust Wallet multi-network receiving addresses (exact verified strings)
 export const CRYPTO_NETWORKS = [
-  { id: 'usdt-trc20', asset: 'USDT', network: 'TRC-20', label: 'USDT (TRC-20)', color: '#26A17B', feeLabel: 'Low fee' },
-  { id: 'usdt-erc20', asset: 'USDT', network: 'ERC-20', label: 'USDT (ERC-20)', color: '#26A17B', feeLabel: 'Standard' },
-  { id: 'btc', asset: 'BTC', network: 'Bitcoin', label: 'BTC', color: '#F7931A', feeLabel: 'Mainnet' },
-  { id: 'eth', asset: 'ETH', network: 'ERC-20', label: 'ETH', color: '#627EEA', feeLabel: 'Mainnet' },
-  { id: 'sol', asset: 'SOL', network: 'Solana', label: 'SOL', color: '#14F195', feeLabel: 'Fast' }
+  {
+    id: 'bsc',
+    asset: 'USDT / BNB',
+    symbol: 'BSC',
+    network: 'BNB Smart Chain',
+    label: 'BSC (BNB Smart Chain)',
+    address: '0x494cA63f0aCb18AD1d278c93DaCF1cE41Fe4bA00',
+    color: '#F0B90B',
+    feeUsd: 0.5,
+    feeLabel: '~$0.50 fee',
+    addressPlaceholder: '0x...',
+    warning: 'Only send BSC (BEP-20 / BNB Smart Chain) assets to this address. Sending funds on another network may result in permanent loss.',
+    pattern: /^0x[a-fA-F0-9]{40}$/
+  },
+  {
+    id: 'eth',
+    asset: 'USDT / ETH',
+    symbol: 'ETH',
+    network: 'Ethereum',
+    label: 'ETH (Ethereum)',
+    address: '0x494cA63f0aCb18AD1d278c93DaCF1cE41Fe4bA00',
+    color: '#627EEA',
+    feeUsd: 3.5,
+    feeLabel: '~$3.50 fee',
+    addressPlaceholder: '0x...',
+    warning: 'Only send Ethereum (ERC-20) assets to this address. Sending funds on another network may result in permanent loss.',
+    pattern: /^0x[a-fA-F0-9]{40}$/
+  },
+  {
+    id: 'sol',
+    asset: 'USDT / SOL',
+    symbol: 'SOL',
+    network: 'Solana',
+    label: 'SOL (Solana)',
+    address: 'BHjShmxNbYX98FBexx2BThrw8b7ayguBEF3mEMbRC2b1',
+    color: '#14F195',
+    feeUsd: 0.25,
+    feeLabel: '~$0.25 fee',
+    addressPlaceholder: 'Solana address (32–44 chars)',
+    warning: 'Only send Solana (SPL) assets to this address. Sending funds on another network may result in permanent loss.',
+    pattern: /^[1-9A-HJ-NP-Za-km-z]{32,44}$/
+  },
+  {
+    id: 'trx',
+    asset: 'USDT / TRX',
+    symbol: 'TRX',
+    network: 'Tron',
+    label: 'TRX (Tron)',
+    address: 'THLsk6YbJnHcBXmAYYNFm6Ynw1vzMnETjL',
+    color: '#EF0027',
+    feeUsd: 1.0,
+    feeLabel: '~$1.00 fee',
+    addressPlaceholder: 'T...',
+    warning: 'Only send Tron (TRC-20) assets to this address. Sending funds on another network may result in permanent loss.',
+    pattern: /^T[1-9A-HJ-NP-Za-km-z]{33}$/
+  },
+  {
+    id: 'arb',
+    asset: 'USDT / ETH',
+    symbol: 'ARB',
+    network: 'Arbitrum',
+    label: 'ARB (Arbitrum)',
+    address: '0x494cA63f0aCb18AD1d278c93DaCF1cE41Fe4bA00',
+    color: '#28A0F0',
+    feeUsd: 0.35,
+    feeLabel: '~$0.35 fee',
+    addressPlaceholder: '0x...',
+    warning: 'Only send Arbitrum One assets to this address. Sending funds on another network may result in permanent loss.',
+    pattern: /^0x[a-fA-F0-9]{40}$/
+  },
+  {
+    id: 'base',
+    asset: 'USDC / ETH',
+    symbol: 'BASE',
+    network: 'Base',
+    label: 'BASE (Base)',
+    address: '0x494cA63f0aCb18AD1d278c93DaCF1cE41Fe4bA00',
+    color: '#0052FF',
+    feeUsd: 0.25,
+    feeLabel: '~$0.25 fee',
+    addressPlaceholder: '0x...',
+    warning: 'Only send Base network assets to this address. Sending funds on another network may result in permanent loss.',
+    pattern: /^0x[a-fA-F0-9]{40}$/
+  },
+  {
+    id: 'btc',
+    asset: 'BTC',
+    symbol: 'BTC',
+    network: 'Bitcoin',
+    label: 'BTC (Bitcoin)',
+    address: 'bc1qq4z5v36l42gvgaplycw2r3dx8kx37zyynzex0s',
+    color: '#F7931A',
+    feeUsd: 4.0,
+    feeLabel: '~$4.00 fee',
+    addressPlaceholder: 'bc1... / 1... / 3...',
+    warning: 'Only send Bitcoin (BTC mainnet) to this address. Sending wrapped BTC or other assets may result in permanent loss.',
+    pattern: /^(bc1[a-zA-HJ-NP-Z0-9]{25,62}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})$/
+  }
 ];
+
+export function validateCryptoAddress(networkId, address) {
+  const net = CRYPTO_NETWORKS.find((n) => n.id === networkId);
+  const trimmed = String(address || '').trim();
+  if (!net || !trimmed) {
+    return { valid: false, message: 'Enter a destination wallet address.' };
+  }
+  if (!net.pattern.test(trimmed)) {
+    return {
+      valid: false,
+      message: `That does not look like a valid ${net.network} (${net.symbol}) address.`
+    };
+  }
+  return { valid: true, message: '' };
+}
 
 export const INITIAL_SPREADS = [
   {
@@ -270,7 +402,7 @@ export const INITIAL_ACTIVITY_LOGS = [
     pair: 'SOL/USDT',
     route: 'MEXC → OKX',
     spread: '1.07%',
-    note: 'Scanner standing by · Deposit $100+ to auto-start',
+    note: 'Scanner standing by · Deposit $10+ to open Starter',
     pnl: 0,
     positive: true,
     type: 'info'
@@ -294,42 +426,42 @@ export const FAQ_ITEMS = [
     category: 'Plans',
     question: 'How does "Your deposit opens your plan" work?',
     answer:
-      'There is no subscription or separate fee to unlock a tier. Your crypto deposit balance automatically opens the matching Funding ai Bot tier: $100 opens Core, $500 opens Prime, $1,000 opens Private, $2,500 opens Elite, and $10,000 opens Sovereign. Adding more balance upgrades your tier immediately.'
+      'There is no subscription or separate fee to unlock a tier. Your verified crypto deposit automatically opens the matching Funding ai Bot tier: $10 opens Starter, $100 opens Core, $500 opens Prime, $1,000 opens Private, $2,500 opens Elite, and $10,000 opens Sovereign. Adding more balance upgrades your tier immediately.'
   },
   {
     id: 'auto-start',
-    category: 'AI Bot Sessions',
-    question: 'What happens right after I confirm a deposit?',
+    category: 'Deposit Verification',
+    question: 'How does the 5-minute deposit verification window work?',
     answer:
-      'The Funding ai Bot automatically transitions into the Running state, opens a real-time locked session based on your unlocked plan (20 to 40 minutes), increments your daily session counter, and streams live cross-exchange spread telemetry logs directly inside your Bot Runner cabinet.'
+      'Send crypto directly to our displayed Trust Wallet address on BSC, ETH, SOL, TRX, ARB, BASE, or BTC, then click "I\'ve Sent Payment" (with optional Tx Hash). Your deposit enters a 5-minute pending verification queue and is credited atomically to your ledger once confirmed—preventing duplicate credits or unverified clicks.'
   },
   {
     id: 'withdraw',
     category: 'Withdrawals',
     question: 'When can I withdraw my deposit or realized profits?',
     answer:
-      'Your deposit stays yours on every plan. You can withdraw in crypto anytime between sessions (when the bot is Idle, Paused, or in Cooldown). Withdrawals are locked while a session is actively running to keep session accounting clean — pause the bot or wait for the real-time timer to finish.'
+      'Your deposit stays yours on every plan. You can withdraw in crypto ($10+ minimum) anytime between sessions (Idle, Paused, or Cooldown) across BSC, ETH, SOL, TRX, ARB, BASE, or BTC. Withdrawals deduct from Realized Profit first, then Principal, and show live Pending → Processing → Completed status.'
   },
   {
     id: 'fees',
     category: 'Fees',
     question: 'What fees does Funding ai charge?',
     answer:
-      'Fees apply strictly on realized session profits — never on your principal deposit and never as a monthly charge. Profit fees step down from 10% (Core) → 7% (Prime) → 5% (Private) → 3% (Elite) → 0% (Sovereign).'
+      'Fees apply strictly on realized session profits — never on your principal deposit and never as a monthly charge. Profit fees step down from 12% (Starter) → 10% (Core) → 7% (Prime) → 5% (Private) → 3% (Elite) → 0% (Sovereign).'
   },
   {
     id: 'pause',
     category: 'Cooldown',
     question: 'How do session lengths and cooldown locks work?',
     answer:
-      'Each plan enforces its exact session length, daily max sessions, and cooldown pause between sessions — from 11 hours on Core and Prime down to 1 hour on Sovereign. Both timers are anchored to UTC timestamps and persisted locally so refreshing or closing the browser keeps the countdown intact.'
+      'Each plan enforces its exact session length, daily max sessions, and cooldown pause between sessions — from 12 hours on Starter down to 1 hour on Sovereign. Both timers are anchored to UTC timestamps so refreshing or closing the browser keeps the countdown intact.'
   },
   {
     id: 'rails',
     category: 'Crypto Rails',
     question: 'Which deposit and withdrawal networks are supported?',
     answer:
-      'Funding ai operates exclusively on crypto rails for fast global settlement. Supported networks include USDT (TRC-20 / ERC-20), BTC, ETH, SOL, plus 10 indexed crypto assets across 8 major venues.'
+      'Funding ai operates exclusively on 7 direct crypto networks: BSC (BNB Smart Chain), ETH (Ethereum), SOL (Solana), TRX (Tron), ARB (Arbitrum), BASE (Base), and BTC (Bitcoin).'
   }
 ];
 
@@ -338,26 +470,26 @@ export const INFO_DOCS = {
     title: 'Security & Architecture',
     badge: 'Platform Trust',
     body: [
-      'Funding ai enforces strict session-boundary locking: withdrawals are blocked while an AI session is actively running so every trade log reconciles cleanly before funds move.',
-      'Active session and cooldown countdowns are anchored to absolute UTC epoch timestamps in local storage so browser throttling or page reloads never alter or bypass locked timers.'
+      'Funding ai uses direct crypto wallet deposits with server-side idempotent ledger approval: submitting "I\'ve Sent Payment" starts a 5-minute pending review window and NEVER auto-credits client-side balances.',
+      'Active session and cooldown countdowns are anchored to absolute UTC epoch timestamps so browser throttling or page reloads never alter locked timers.'
     ],
     bullets: [
-      'Epoch-locked real-time session and cooldown timers',
+      'Idempotent Postgres RPCs prevent duplicate credits or replay attacks',
       'Session-level withdrawal guard prevents mid-session balance drift',
-      'Fee applies strictly to realized profit — never deducted from principal'
+      'Profit-only fees — zero monthly subscriptions across all 6 tiers'
     ]
   },
   terms: {
     title: 'Terms of Service',
     badge: 'Legal',
     body: [
-      'By accessing Funding ai, you acknowledge that all balances, plan tiers, real-time bot telemetry, and crypto settlement records are managed transparently inside your session cabinet.',
-      'Users remain responsible for reviewing tier rules, profit fee percentages, and cooldown durations before initiating automated sessions.'
+      'By accessing Funding ai, you acknowledge that all balances, plan tiers, real-time bot telemetry, and crypto settlement records are managed inside your account ledger.',
+      'Always verify you are sending funds on the exact matching network (BSC, ETH, SOL, TRX, ARB, BASE, or BTC) before submitting a transfer.'
     ],
     bullets: [
-      'Crypto-only deposits and withdrawals across supported networks',
-      'Tier perks scale from Core through Sovereign automatically by balance',
-      'Balances and session history are protected by an immutable double-entry ledger'
+      'Direct crypto deposits verified server-side within a 5-minute window',
+      'Tier perks scale from Starter ($10) through Sovereign ($10,000)',
+      'Immutable double-entry ledger protects deposits, profits, and withdrawals'
     ]
   },
   privacy: {
@@ -382,7 +514,7 @@ export const INFO_DOCS = {
     ],
     bullets: [
       'Historical or live session metrics never guarantee future returns',
-      'Exchange spread opportunities can invert rapidly due to fees or latency',
+      'Sending crypto on the wrong network can result in permanent loss',
       'Use disciplined allocation matching your risk tolerance'
     ]
   },
@@ -390,7 +522,7 @@ export const INFO_DOCS = {
     title: 'Cookie & Local Storage Policy',
     badge: 'Legal',
     body: [
-      'Funding ai stores one functional local storage key (funding_ai_state_v2) in your browser so your unlocked plan, live balance, epoch-locked timers, and session chart history remain intact across reloads.'
+      'Funding ai stores functional browser storage solely to persist your session chart candles, auth session, and UI preferences cleanly across reloads.'
     ],
     bullets: [
       'Strict functional storage only (no advertising trackers)',
@@ -402,11 +534,11 @@ export const INFO_DOCS = {
     title: 'AML & Compliance Overview',
     badge: 'Compliance',
     body: [
-      'Funding ai maintains transparent crypto settlement tracking with complete on-platform transaction history across every deposit, settled session, and withdrawal.',
-      'Standard address screening and session reconciliation policies protect account integrity across all five plan tiers.'
+      'Funding ai maintains transparent crypto settlement tracking with complete on-platform transaction history across every pending/confirmed deposit, settled session, and withdrawal.',
+      'Standard address validation and idempotency checks protect account integrity across all six plan tiers.'
     ],
     bullets: [
-      'Complete audit trail inside the activity ledger',
+      'Complete audit trail inside the double-entry ledger',
       'Strict session-boundary locks on crypto withdrawals'
     ]
   },
@@ -414,12 +546,12 @@ export const INFO_DOCS = {
     title: 'Withdrawal Policy',
     badge: 'Account Rules',
     body: [
-      'Your deposit stays yours on every plan. You can withdraw part or all of your available crypto balance anytime between AI Bot sessions — while status is Idle, Paused, or Cooldown.',
-      'While a session is actively Running, withdrawals are locked to protect mid-session accounting.'
+      'Your deposit stays yours on every plan. You can withdraw $10+ in crypto anytime between AI Bot sessions (Idle, Paused, or Cooldown).',
+      'Withdrawals progress cleanly through Pending → Processing → Completed status and deduct from Realized Profit first, then Principal.'
     ],
     bullets: [
-      '0% withdrawal penalty on principal across all 5 tiers',
-      'Crypto-only rails (USDT TRC-20 / ERC-20, BTC, ETH, SOL)',
+      'Supported networks: BSC, ETH, SOL, TRX, ARB, BASE, BTC',
+      'Clear network fee preview and net receive calculation before confirming',
       'Remaining balance automatically maps to your highest qualifying tier'
     ]
   },
@@ -430,7 +562,7 @@ export const INFO_DOCS = {
       'Invite fellow traders to Funding ai and earn a percentage of realized profit fees generated by referred plans — zero impact on the invited user’s deposit principal.'
     ],
     bullets: [
-      'Core through Sovereign tiers all qualify for partner links',
+      'Starter through Sovereign tiers all qualify for partner links',
       'Tracked transparently inside your Activity Ledger'
     ]
   },
@@ -439,11 +571,11 @@ export const INFO_DOCS = {
     badge: 'Support Channels',
     body: [
       'Private unlocks early access to new trading pairs, Elite unlocks priority support, and Sovereign unlocks dedicated personal manager support.',
-      'Use the floating Support Assistant in the bottom-right corner for instant answers and quick actions.'
+      'Use the floating Support Assistant in the bottom-right corner for instant answers and inquiries.'
     ],
     bullets: [
-      '24/7 FAQ & interactive quick-action assistant',
-      'Tier-based support SLA scaling from Core to Sovereign'
+      '24/7 FAQ & interactive inquiry assistant',
+      'Tier-based support SLA scaling from Starter to Sovereign'
     ]
   }
 };
@@ -472,7 +604,7 @@ export const FOOTER_COLUMNS = [
     links: [
       { label: 'Sign in', type: 'auth', target: 'login' },
       { label: 'Create account', type: 'auth', target: 'signup' },
-      { label: 'Crypto deposit', type: 'deposit', target: 1000 },
+      { label: 'Crypto deposit', type: 'deposit', target: 10 },
       { label: 'Withdraw crypto', type: 'withdraw', target: null },
       { label: 'Referral program', type: 'info', target: 'referral' }
     ]
