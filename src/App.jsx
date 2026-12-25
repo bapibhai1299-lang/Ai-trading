@@ -1,4 +1,5 @@
 import { AnimatePresence } from 'framer-motion';
+import { Analytics } from '@vercel/analytics/react';
 import { FundingProvider, useFunding } from './context/FundingContext.jsx';
 import Navbar from './components/Navbar.jsx';
 import HeroSection from './components/HeroSection.jsx';
@@ -63,6 +64,7 @@ export default function App() {
   return (
     <FundingProvider>
       <AppShell />
+      <Analytics />
     </FundingProvider>
   );
 }
