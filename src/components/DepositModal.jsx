@@ -28,6 +28,7 @@ import {
 
 const STATUS_BADGE = {
   pending: 'bg-amber-400/15 border-amber-400/40 text-amber-300',
+  approved: 'bg-[#00E599]/15 border-[#00E599]/40 text-[#00E599]',
   confirmed: 'bg-[#00E599]/15 border-[#00E599]/40 text-[#00E599]',
   rejected: 'bg-rose-500/15 border-rose-500/35 text-rose-300'
 };
@@ -136,12 +137,13 @@ export default function DepositModal() {
       txHash: txHash.trim()
     });
     setSubmitting(false);
-    if (res?.ok) {
-      setSubmittedDep(res.deposit || null);
+    if (res?.ok && res.deposit) {
+      setSubmittedDep(res.deposit);
       setNowMs(Date.now());
       setStep(3);
-    } else if (res?.error) {
-      setError(res.error);
+    } else {
+      // NEVER fake a PENDING step when the Supabase insert fails — show exact error code & message
+      setError(res?.error || 'Failed to save deposit request in Supabase.');
     }
   };
 
@@ -419,16 +421,21 @@ export default function DepositModal() {
                 {/* Optional Tx Hash */}
                 <div>
                   <label className="block text-xs font-mono text-coolGray mb-1.5">
-                    Transaction Hash (Optional — speeds up review)
+                    Transaction Hash (Optional — you can submit before or after sending)
                   </label>
                   <input
                     type="text"
                     value={txHash}
                     onChange={(e) => setTxHash(e.target.value)}
-                    placeholder="Paste on-chain Tx hash / signature"
+                    placeholder="Paste on-chain Tx hash / signature (optional)"
                     className="w-full px-4 py-2.5 rounded-xl bg-[#070B13] border border-white/[0.12] focus:border-[#00E599] font-mono text-xs text-white placeholder:text-coolGray/45 outline-none"
                   />
-                  {error && <p className="mt-1.5 text-xs text-rose-400 font-mono">{error}</p>}
+                  {error && (
+                    <div className="mt-3 rounded-xl bg-rose-500/15 border border-rose-500/40 px-3.5 py-2.5 text-xs font-mono text-rose-200 break-words">
+                      <p className="font-bold text-rose-300 mb-0.5">Deposit request not saved</p>
+                      <p>{error}</p>
+                    </div>
+                  )}
                 </div>
 
                 <button
@@ -437,7 +444,7 @@ export default function DepositModal() {
                   className="btn-shimmer w-full flex items-center justify-center gap-2 py-3.5 rounded-full bg-[#00E599] hover:bg-[#19f0a7] disabled:opacity-60 text-[#04110C] font-bold text-sm shadow-emerald-glow transition-all"
                 >
                   <ShieldCheck className="w-4 h-4" />
-                  <span>{submitting ? 'Submitting Request...' : "I've Sent Payment"}</span>
+                  <span>{submitting ? 'Saving Deposit Request...' : "I've Sent Payment (Submit Request)"}</span>
                 </button>
               </form>
             )}
@@ -459,6 +466,11 @@ export default function DepositModal() {
                       ? `We received your $${formatMoney(activePending.amount_usd)} ${activePending.network_label} deposit submission. Your balance is credited atomically once verified on-chain or approved in the admin queue.`
                       : 'Your deposit is pending review. Check status below or refresh.'}
                   </p>
+                  {(activePending?.wallet_address || activePending?.receiving_address) && (
+                    <p className="text-[10.5px] font-mono text-coolGray break-all px-2">
+                      To: {activePending.wallet_address || activePending.receiving_address}
+                    </p>
+                  )}
                   {activePending?.tx_hash && (
                     <p className="text-[11px] font-mono text-[#7dd3fc] break-all px-2">
                       Tx: {activePending.tx_hash}
@@ -511,7 +523,7 @@ export default function DepositModal() {
                             <span
                               className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase shrink-0 ${badge}`}
                             >
-                              {dep.status === 'confirmed' ? (
+                              {dep.status === 'approved' || dep.status === 'confirmed' ? (
                                 <CheckCircle2 className="w-3 h-3" />
                               ) : dep.status === 'rejected' ? (
                                 <XCircle className="w-3 h-3" />
@@ -519,6 +531,7 @@ export default function DepositModal() {
                                 <Clock className="w-3 h-3" />
                               )}
                               {dep.status}
+                              {dep.credited ? ' · credited' : ''}
                             </span>
                           </div>
                         );

@@ -5,7 +5,8 @@ import { useFunding } from '../context/FundingContext.jsx';
 import {
   listPendingDepositsAdminRpc,
   approveDepositRpc,
-  rejectDepositRpc
+  rejectDepositRpc,
+  formatSupabaseError
 } from '../lib/supabase.js';
 import { formatCountdown, formatMoney } from '../data/fundingData.js';
 
@@ -23,7 +24,7 @@ export default function AdminQueueModal() {
     const { data, error: err } = await listPendingDepositsAdminRpc();
     setLoading(false);
     if (err) {
-      setError(err.message || 'Unable to load pending deposit queue.');
+      setError(formatSupabaseError(err, 'Unable to load pending deposit queue.'));
       return;
     }
     setRows(Array.isArray(data) ? data : []);
@@ -48,7 +49,9 @@ export default function AdminQueueModal() {
     const { error: err } = await approveDepositRpc(dep.id);
     setBusyId(null);
     if (err) {
-      showToast(err.message || 'Approval failed.', 'rose');
+      const msg = formatSupabaseError(err, 'Approval failed.');
+      setError(msg);
+      showToast(msg, 'rose');
       return;
     }
     showToast(`Approved $${formatMoney(dep.amount_usd)} deposit for ${dep.email || 'user'}.`, 'emerald');
@@ -61,7 +64,9 @@ export default function AdminQueueModal() {
     const { error: err } = await rejectDepositRpc(dep.id, 'Transfer not found on-chain');
     setBusyId(null);
     if (err) {
-      showToast(err.message || 'Rejection failed.', 'rose');
+      const msg = formatSupabaseError(err, 'Rejection failed.');
+      setError(msg);
+      showToast(msg, 'rose');
       return;
     }
     showToast('Deposit marked as rejected.', 'amber');
@@ -168,11 +173,14 @@ export default function AdminQueueModal() {
                         <p className="text-xs text-coolGray truncate">
                           User: <strong className="text-white">{dep.email || dep.user_id}</strong>
                         </p>
-                        {dep.tx_hash && (
-                          <p className="text-[11px] font-mono text-[#7dd3fc] truncate">
-                            Tx: {dep.tx_hash}
+                        {(dep.wallet_address || dep.receiving_address) && (
+                          <p className="text-[10.5px] font-mono text-coolGray truncate">
+                            Wallet: {dep.wallet_address || dep.receiving_address}
                           </p>
                         )}
+                        <p className="text-[11px] font-mono text-[#7dd3fc] truncate">
+                          Tx: {dep.tx_hash || 'Not provided yet'}
+                        </p>
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">

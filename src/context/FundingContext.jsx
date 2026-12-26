@@ -19,9 +19,13 @@ import {
 } from '../data/fundingData.js';
 import {
   supabase,
+  ensureProfileRow,
   fetchWalletSnapshot,
+  fetchMyDepositRequests,
+  fetchMyWalletRow,
+  formatSupabaseError,
   initFirstLoginBonusRpc,
-  createPendingDepositRpc,
+  insertDepositRequestRow,
   startBotSessionRpc,
   pauseBotSessionRpc,
   resumeBotSessionRpc,
@@ -33,7 +37,6 @@ import {
 const MAX_SERIES_POINTS = 120;
 const BONUS_DURATION_MS = 30 * 60 * 1000;
 const BONUS_RATE = 0.15;
-const VERIFY_WINDOW_MS = 5 * 60 * 1000;
 
 function nowTime() {
   return new Date().toTimeString().slice(0, 8);
@@ -470,13 +473,42 @@ export function FundingProvider({ children }) {
   const refreshSnapshot = useCallback(async () => {
     if (!supabase || !user?.id) return { ok: false };
     const { data: snap, error } = await fetchWalletSnapshot();
-    if (error) {
-      if (isMissingRpcError(error)) setRpcReady(false);
-      return { ok: false, error };
+    if (!error && snap) {
+      setRpcReady(true);
+      hydrateFromSnapshot(snap);
+      return { ok: true, snapshot: snap };
     }
-    setRpcReady(true);
-    hydrateFromSnapshot(snap);
-    return { ok: true, snapshot: snap };
+
+    if (error && isMissingRpcError(error)) {
+      setRpcReady(false);
+    }
+
+    // Direct table fallback so manual Supabase Table Editor approvals always sync to UI
+    const [{ data: walletRow, error: wErr }, { data: depRows, error: dErr }] = await Promise.all([
+      fetchMyWalletRow(user.id),
+      fetchMyDepositRequests(user.id)
+    ]);
+
+    if (walletRow || Array.isArray(depRows)) {
+      setLedger((prev) => ({
+        ...prev,
+        ...(walletRow
+          ? {
+              principalBalance: Number(walletRow.principal_balance || 0),
+              realizedProfitBalance: Number(walletRow.realized_profit_balance || 0),
+              bonusBalance: Number(walletRow.bonus_balance || 0),
+              activePlanId: walletRow.active_plan_id || null,
+              confirmedDepositsCount: Number(walletRow.confirmed_deposits_count || 0),
+              completedSessionsCount: Number(walletRow.completed_sessions_count || 0),
+              sessionsUsedToday: Number(walletRow.sessions_used_today || 0)
+            }
+          : {}),
+        ...(Array.isArray(depRows) ? { depositRequests: depRows } : {})
+      }));
+      return { ok: true };
+    }
+
+    return { ok: false, error: error || wErr || dErr };
   }, [hydrateFromSnapshot, user?.id]);
 
   // Load signed-in user's ledger & initialize one-time 30-min bonus window (frictionless)
@@ -493,24 +525,43 @@ export function FundingProvider({ children }) {
 
       if (!supabase) return;
 
+      await ensureProfileRow(signedUser);
+
       const { data: snap, error: snapErr } = await fetchWalletSnapshot();
       if (snapErr) {
         if (isMissingRpcError(snapErr)) {
           setRpcReady(false);
-          setLedger((prev) => {
-            if (!prev.firstLoginBonusClaimedAt && !prev.bonusOfferSeenAt) {
-              const nowIso = new Date().toISOString();
-              const expIso = new Date(Date.now() + BONUS_DURATION_MS).toISOString();
-              return {
-                ...prev,
-                firstLoginAt: nowIso,
-                bonusOfferSeenAt: nowIso,
-                bonusExpiresAt: expIso
-              };
-            }
-            return prev;
-          });
         }
+        // Still load direct wallets & deposit_requests so real rows always display
+        const [{ data: walletRow }, { data: depRows }] = await Promise.all([
+          fetchMyWalletRow(signedUser.id),
+          fetchMyDepositRequests(signedUser.id)
+        ]);
+        setLedger((prev) => {
+          const next = {
+            ...prev,
+            ...(walletRow
+              ? {
+                  principalBalance: Number(walletRow.principal_balance || 0),
+                  realizedProfitBalance: Number(walletRow.realized_profit_balance || 0),
+                  bonusBalance: Number(walletRow.bonus_balance || 0),
+                  activePlanId: walletRow.active_plan_id || null,
+                  confirmedDepositsCount: Number(walletRow.confirmed_deposits_count || 0),
+                  completedSessionsCount: Number(walletRow.completed_sessions_count || 0),
+                  sessionsUsedToday: Number(walletRow.sessions_used_today || 0)
+                }
+              : {}),
+            ...(Array.isArray(depRows) ? { depositRequests: depRows } : {})
+          };
+          if (!next.firstLoginBonusClaimedAt && !next.bonusOfferSeenAt) {
+            const nowIso = new Date().toISOString();
+            const expIso = new Date(Date.now() + BONUS_DURATION_MS).toISOString();
+            next.firstLoginAt = nowIso;
+            next.bonusOfferSeenAt = nowIso;
+            next.bonusExpiresAt = expIso;
+          }
+          return next;
+        });
         return;
       }
 
@@ -561,25 +612,20 @@ export function FundingProvider({ children }) {
 
     const bootstrapAuth = async () => {
       try {
-        if (window.location.pathname === '/auth/callback') {
-          const params = new URLSearchParams(window.location.search);
-          const code = params.get('code');
-          if (code) {
-            await supabase.auth.exchangeCodeForSession(code).catch(() => {});
-          }
+        const params = new URLSearchParams(window.location.search);
+        const code = params.get('code');
+        if (code) {
+          await supabase.auth.exchangeCodeForSession(code).catch(() => {});
+          window.history.replaceState({}, document.title, '/');
+        } else if (window.location.pathname === '/auth/callback') {
           window.history.replaceState({}, document.title, '/');
         }
 
         const { data } = await supabase.auth.getSession();
         await handleAuthUser(data?.session?.user || null);
-        if (data?.session?.user) {
-          const cameFromCallback =
-            window.location.search.includes('code=') ||
-            window.location.hash.includes('access_token=');
-          if (cameFromCallback) {
-            window.history.replaceState({}, document.title, '/');
-            showToast('Welcome to Funding ai!', 'emerald');
-          }
+        if (data?.session?.user && (code || window.location.hash.includes('access_token='))) {
+          window.history.replaceState({}, document.title, '/');
+          showToast('Welcome to Funding AI!', 'emerald');
         }
       } finally {
         if (active) setAuthLoading(false);
@@ -623,12 +669,12 @@ export function FundingProvider({ children }) {
   );
 
   useEffect(() => {
-    if (!isSignedIn || !rpcReady || !hasPendingDeposit) return undefined;
+    if (!isSignedIn || !hasPendingDeposit) return undefined;
     const poller = setInterval(() => {
       refreshSnapshot();
     }, 15000);
     return () => clearInterval(poller);
-  }, [isSignedIn, rpcReady, hasPendingDeposit, refreshSnapshot]);
+  }, [isSignedIn, hasPendingDeposit, refreshSnapshot]);
 
   const activePlan = useMemo(
     () => getPlanById(ledger.activePlanId) || getPlanForBalance(ledger.principalBalance),
@@ -975,96 +1021,65 @@ export function FundingProvider({ children }) {
     setLedger((prev) => ({ ...prev, thanksBannerDismissed: true }));
   }, []);
 
-  // Direct Trust Wallet Deposit submission -> creates PENDING deposit with 5-minute verification countdown.
-  // NEVER auto-credits balance client-side! Only server/admin approval RPC credits atomically.
+  // Guaranteed direct INSERT into public.deposit_requests (status = 'pending', credited = false).
+  // NEVER fakes a PENDING countdown or local success if the Supabase insert fails!
   const submitPendingDeposit = useCallback(
     async ({ amount, networkId = 'bsc', txHash = '', idempotencyKey = null }) => {
-      if (!requireAuth()) return { ok: false, error: 'Sign in required' };
+      if (!requireAuth()) return { ok: false, error: 'Please sign in before submitting a deposit request.' };
 
       const cleanAmt = Number(Number(amount).toFixed(2));
       if (!Number.isFinite(cleanAmt) || cleanAmt < MIN_DEPOSIT_USD) {
-        showToast(`Minimum deposit is $${MIN_DEPOSIT_USD} to open the Starter plan.`, 'rose');
-        return { ok: false, error: `Minimum deposit is $${MIN_DEPOSIT_USD}.` };
+        const msg = `Minimum deposit is $${MIN_DEPOSIT_USD} to open the Starter plan.`;
+        showToast(msg, 'rose');
+        return { ok: false, error: msg };
       }
 
       const net = CRYPTO_NETWORKS.find((n) => n.id === networkId) || CRYPTO_NETWORKS[0];
       const cleanTx = String(txHash || '').trim();
+      const targetPlan = getPlanForBalance(ledger.principalBalance + cleanAmt);
       const key =
         idempotencyKey ||
-        `dep_${user?.id || 'u'}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        `dep_${user.id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
-      if (rpcReady) {
-        const { data, error } = await createPendingDepositRpc({
-          amountUsd: cleanAmt,
-          asset: net.symbol,
-          network: net.symbol,
-          networkLabel: net.label,
-          receivingAddress: net.address,
-          txHash: cleanTx || null,
-          idempotencyKey: key
-        });
-
-        if (!error && data) {
-          if (data.snapshot) hydrateFromSnapshot(data.snapshot);
-          const dep = data.deposit || null;
-          setLedger((prev) => ({
-            ...prev,
-            activityLogs: [
-              {
-                id: `dep-pending-${Date.now()}`,
-                time: nowTime(),
-                pair: 'DEPOSIT',
-                route: net.label,
-                spread: 'Pending 5-min verify',
-                note: `$${cleanAmt.toLocaleString('en-US')} submitted for verification${
-                  cleanTx ? ` (${cleanTx.slice(0, 12)}...)` : ''
-                }`,
-                pnl: 0,
-                positive: true,
-                type: 'info'
-              },
-              ...prev.activityLogs
-            ].slice(0, 40)
-          }));
-          showToast('Payment submitted! Pending 5-minute verification window.', 'cyan');
-          return { ok: true, deposit: dep };
-        }
-
-        if (!isMissingRpcError(error)) {
-          showToast(error?.message || 'Could not submit deposit request.', 'rose');
-          return { ok: false, error: error?.message || 'Could not submit deposit request.' };
-        }
-        setRpcReady(false);
-      }
-
-      // Fallback when SQL migration is not applied yet: record PENDING only (NEVER auto-credit!)
-      const plan = getPlanForBalance(ledger.principalBalance + cleanAmt);
-      const pendingRow = {
-        id: `pending-${Date.now()}`,
-        amount_usd: cleanAmt,
-        plan_id: plan?.id || 'starter',
-        plan_name: plan?.name || 'Starter',
+      const { data: createdRow, error } = await insertDepositRequestRow({
+        userId: user.id,
+        email: user.email,
+        amountUsd: cleanAmt,
+        planId: targetPlan?.id || 'starter',
+        planName: targetPlan?.name || 'Starter',
         asset: net.symbol,
         network: net.symbol,
-        network_label: net.label,
-        receiving_address: net.address,
-        tx_hash: cleanTx || null,
-        status: 'pending',
-        verification_expires_at: new Date(Date.now() + VERIFY_WINDOW_MS).toISOString(),
-        created_at: new Date().toISOString()
-      };
+        networkLabel: net.label,
+        walletAddress: net.address,
+        txHash: cleanTx || null,
+        idempotencyKey: key
+      });
+
+      if (error || !createdRow) {
+        const formattedErr = formatSupabaseError(
+          error,
+          'Could not save deposit request to Supabase. Check Data API and RLS settings.'
+        );
+        showToast(formattedErr, 'rose');
+        return { ok: false, error: formattedErr, rawError: error };
+      }
 
       setLedger((prev) => ({
         ...prev,
-        depositRequests: [pendingRow, ...(prev.depositRequests || [])].slice(0, 20),
+        depositRequests: [
+          createdRow,
+          ...(prev.depositRequests || []).filter((r) => r.id !== createdRow.id)
+        ].slice(0, 20),
         activityLogs: [
           {
-            id: `dep-pending-${Date.now()}`,
+            id: `dep-pending-${createdRow.id}`,
             time: nowTime(),
             pair: 'DEPOSIT',
             route: net.label,
-            spread: 'Pending 5-min verify',
-            note: `$${cleanAmt.toLocaleString('en-US')} awaiting backend verification (not yet credited)`,
+            spread: 'Pending review',
+            note: `$${cleanAmt.toLocaleString('en-US')} saved in deposit_requests (status: pending)${
+              cleanTx ? ` · ${cleanTx.slice(0, 12)}...` : ''
+            }`,
             pnl: 0,
             positive: true,
             type: 'info'
@@ -1072,10 +1087,11 @@ export function FundingProvider({ children }) {
           ...prev.activityLogs
         ].slice(0, 40)
       }));
-      showToast('Deposit marked pending for 5-min verification (awaiting server approval).', 'cyan');
-      return { ok: true, deposit: pendingRow };
+
+      showToast('Deposit request saved! Pending admin review (5-min window).', 'cyan');
+      return { ok: true, deposit: createdRow };
     },
-    [hydrateFromSnapshot, ledger.principalBalance, requireAuth, rpcReady, showToast, user?.id]
+    [ledger.principalBalance, requireAuth, showToast, user]
   );
 
   // Start Bot Session

@@ -14,7 +14,7 @@ import {
 import LineSpiral from './LineSpiral.jsx';
 import BrandLogo from './BrandLogo.jsx';
 import { useFunding } from '../context/FundingContext.jsx';
-import { supabase, getAuthRedirectUrl } from '../lib/supabase.js';
+import { supabase, getAuthRedirectUrl, ensureProfileRow, formatSupabaseError } from '../lib/supabase.js';
 
 const BRAND_SPIRAL_COLORS = ['#f2f5ff', '#00E599', '#00B8FF'];
 
@@ -82,39 +82,55 @@ export default function LoginPage() {
         return;
       }
 
+      // Ensure public.profiles row exists immediately on sign-up
+      if (data?.user) {
+        await ensureProfileRow(data.user, name.trim());
+      }
+
       // When email confirmation is OFF in Supabase, a live session returns immediately → route straight into cabinet
       if (data?.session) {
-        showToast('Thanks for creating your Funding ai account!', 'emerald');
+        showToast('Thanks for creating your Funding AI account!', 'emerald');
         closeAuthModal();
         return;
       }
 
-      // Otherwise show a friendly non-blocking notice + optional resend link (no hard lock screen)
+      // Non-blocking welcome notice if Confirm email is still enabled in Supabase Dashboard
       setPendingResendEmail(cleanEmail);
       setInfoNotice(
-        'Thanks for creating your Funding ai account! We sent a welcome email to your inbox. You can sign in once ready.'
+        'Thanks for creating your Funding AI account! Your account has been created. Disable "Confirm email" in Supabase Auth settings for instant login, or click the link in your inbox.'
       );
       setMode('login');
       return;
     }
 
-    const { error: signInError } = await supabase.auth.signInWithPassword({
+    const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
       email: cleanEmail,
       password
     });
     setSubmitting(false);
 
     if (signInError) {
-      if (signInError.message.toLowerCase().includes('email not confirmed')) {
-        setPendingResendEmail(cleanEmail);
-        setInfoNotice('Please click the confirmation link in your welcome email to finish signing in.');
+      const msg = String(signInError.message || '').toLowerCase();
+      if (msg.includes('invalid login credentials')) {
+        setError('Invalid email or password. Please check your credentials and try again.');
         return;
       }
-      setError(signInError.message);
+      if (msg.includes('email not confirmed')) {
+        setPendingResendEmail(cleanEmail);
+        setInfoNotice(
+          'This account awaits email confirmation because "Confirm email" is enabled in Supabase Auth settings. You can resend the email below.'
+        );
+        return;
+      }
+      setError(formatSupabaseError(signInError, 'Sign in failed.'));
       return;
     }
 
-    showToast('Welcome back to Funding ai.', 'emerald');
+    if (signInData?.user) {
+      await ensureProfileRow(signInData.user);
+    }
+
+    showToast('Welcome back to Funding AI.', 'emerald');
     closeAuthModal();
   };
 

@@ -19,7 +19,15 @@ export const supabase = isSupabaseConfigured
 
 export function getAuthRedirectUrl() {
   if (typeof window === 'undefined') return undefined;
-  return `${window.location.origin}/auth/callback`;
+  return window.location.origin;
+}
+
+export function formatSupabaseError(err, fallback = 'Unexpected backend error.') {
+  if (!err) return fallback;
+  const code = err.code ? `[${err.code}] ` : '';
+  const msg = err.message || fallback;
+  const hint = err.hint ? ` (${err.hint})` : '';
+  return `${code}${msg}${hint}`;
 }
 
 export async function getCurrentUserId() {
@@ -29,6 +37,38 @@ export async function getCurrentUserId() {
     return data?.user?.id || null;
   } catch {
     return null;
+  }
+}
+
+// Ensures a public.profiles row exists for the signed-in user (never throws/blocks login)
+export async function ensureProfileRow(authUser, fullName = '') {
+  if (!supabase || !authUser?.id) return { error: null };
+  try {
+    const cleanName = String(
+      fullName || authUser.user_metadata?.full_name || ''
+    )
+      .trim()
+      .slice(0, 120);
+    const cleanEmail = String(authUser.email || '')
+      .trim()
+      .toLowerCase()
+      .slice(0, 254);
+
+    const { error } = await supabase.from('profiles').upsert(
+      {
+        id: authUser.id,
+        email: cleanEmail,
+        ...(cleanName ? { full_name: cleanName } : {})
+      },
+      { onConflict: 'id', ignoreDuplicates: false }
+    );
+    if (error) {
+      console.warn('[FundingAI ensureProfileRow]', error);
+    }
+    return { error };
+  } catch (err) {
+    console.warn('[FundingAI ensureProfileRow exception]', err);
+    return { error: err };
   }
 }
 
@@ -53,7 +93,92 @@ export async function submitInquiry({ fullName, email, topic, message, source = 
 }
 
 // ============================================================================
-// Server-side Double-Entry Ledger, Direct Deposit & Admin Review RPCs
+// Guaranteed Direct Deposit Request Logging (always persists to public.deposit_requests)
+// ============================================================================
+export async function insertDepositRequestRow({
+  userId,
+  email,
+  amountUsd,
+  planId,
+  planName,
+  asset,
+  network,
+  networkLabel,
+  walletAddress,
+  txHash,
+  idempotencyKey
+}) {
+  if (!supabase) {
+    return {
+      data: null,
+      error: { code: 'CLIENT_CONFIG', message: 'Supabase client is not configured.' }
+    };
+  }
+
+  const cleanTx = txHash ? String(txHash).trim().slice(0, 160) : null;
+  const payload = {
+    user_id: userId,
+    email: String(email || '').trim().toLowerCase().slice(0, 254),
+    amount_usd: Number(Number(amountUsd).toFixed(2)),
+    plan_id: String(planId || 'starter'),
+    plan_name: String(planName || 'Starter'),
+    asset: String(asset || 'BSC').slice(0, 16),
+    network: String(network || 'BSC').slice(0, 32),
+    network_label: String(networkLabel || 'BSC (BNB Smart Chain)').slice(0, 64),
+    wallet_address: String(walletAddress || '').slice(0, 128),
+    tx_hash: cleanTx || null,
+    status: 'pending',
+    credited: false,
+    idempotency_key: idempotencyKey || null
+  };
+
+  const { data, error } = await supabase
+    .from('deposit_requests')
+    .insert(payload)
+    .select(
+      'id, user_id, email, amount_usd, plan_id, plan_name, asset, network, network_label, wallet_address, tx_hash, status, credited, verification_expires_at, rejection_reason, reviewed_at, created_at'
+    )
+    .single();
+
+  if (error) {
+    console.error('[FundingAI deposit_requests INSERT failed]', {
+      code: error.code,
+      message: error.message,
+      details: error.details,
+      hint: error.hint
+    });
+  }
+
+  return { data, error };
+}
+
+export async function fetchMyDepositRequests(userId) {
+  if (!supabase || !userId) return { data: null, error: null };
+  const { data, error } = await supabase
+    .from('deposit_requests')
+    .select(
+      'id, user_id, email, amount_usd, plan_id, plan_name, asset, network, network_label, wallet_address, tx_hash, status, credited, verification_expires_at, rejection_reason, reviewed_at, created_at'
+    )
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .limit(20);
+  return { data, error };
+}
+
+export async function fetchMyWalletRow(userId) {
+  if (!supabase || !userId) return { data: null, error: null };
+  const { data, error } = await supabase
+    .from('wallets')
+    .select(
+      'principal_balance, realized_profit_balance, bonus_balance, active_plan_id, confirmed_deposits_count, completed_sessions_count, sessions_used_today, cooldown_end_at'
+    )
+    .eq('user_id', userId)
+    .maybeSingle();
+  return { data, error };
+}
+
+// ============================================================================
+// Server-side Double-Entry Ledger & Admin Review RPCs
 // ============================================================================
 export async function fetchWalletSnapshot() {
   if (!supabase) return { data: null, error: new Error('Supabase is not configured.') };
@@ -64,28 +189,6 @@ export async function fetchWalletSnapshot() {
 export async function initFirstLoginBonusRpc() {
   if (!supabase) return { data: null, error: new Error('Supabase is not configured.') };
   const { data, error } = await supabase.rpc('init_first_login_bonus');
-  return { data, error };
-}
-
-export async function createPendingDepositRpc({
-  amountUsd,
-  asset,
-  network,
-  networkLabel,
-  receivingAddress,
-  txHash,
-  idempotencyKey
-}) {
-  if (!supabase) return { data: null, error: new Error('Supabase is not configured.') };
-  const { data, error } = await supabase.rpc('create_pending_deposit', {
-    p_amount_usd: Number(Number(amountUsd).toFixed(2)),
-    p_asset: String(asset || 'USDT').slice(0, 16),
-    p_network: String(network || 'BSC').slice(0, 32),
-    p_network_label: String(networkLabel || 'BSC (BNB Smart Chain)').slice(0, 64),
-    p_receiving_address: String(receivingAddress || '').slice(0, 128),
-    p_tx_hash: txHash ? String(txHash).trim().slice(0, 160) : null,
-    p_idempotency_key: idempotencyKey || null
-  });
   return { data, error };
 }
 
