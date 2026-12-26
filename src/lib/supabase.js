@@ -26,7 +26,14 @@ export function formatSupabaseError(err, fallback = 'Unexpected backend error.')
   if (!err) return fallback;
   const code = err.code ? `[${err.code}] ` : '';
   const msg = err.message || fallback;
-  const hint = err.hint ? ` (${err.hint})` : '';
+  const isSchemaCacheMiss =
+    err.code === 'PGRST204' ||
+    String(msg).toLowerCase().includes('schema cache');
+  const hint = err.hint
+    ? ` (${err.hint})`
+    : isSchemaCacheMiss
+    ? ' (Run supabase/migrations/20261226_guaranteed_deposit_logging_and_approval.sql in Supabase SQL Editor and reload PostgREST schema cache.)'
+    : '';
   return `${code}${msg}${hint}`;
 }
 

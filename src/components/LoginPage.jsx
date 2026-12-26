@@ -89,7 +89,10 @@ export default function LoginPage() {
 
       // When email confirmation is OFF in Supabase, a live session returns immediately → route straight into cabinet
       if (data?.session) {
-        showToast('Thanks for creating your Funding AI account!', 'emerald');
+        showToast(
+          'Congratulations — you created your first account on Funding AI! Thanks for joining.',
+          'emerald'
+        );
         closeAuthModal();
         return;
       }
@@ -97,7 +100,7 @@ export default function LoginPage() {
       // Non-blocking welcome notice if Confirm email is still enabled in Supabase Dashboard
       setPendingResendEmail(cleanEmail);
       setInfoNotice(
-        'Thanks for creating your Funding AI account! Your account has been created. Disable "Confirm email" in Supabase Auth settings for instant login, or click the link in your inbox.'
+        'Congratulations — you created your first account on Funding AI! Thanks for joining. Turn off "Confirm email" in Supabase Auth settings for instant login, or click the link in your inbox.'
       );
       setMode('login');
       return;

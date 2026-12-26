@@ -349,15 +349,22 @@ create table if not exists public.deposit_requests (
 );
 
 alter table public.deposit_requests
+  add column if not exists amount_usd numeric(14,2) not null default 10,
+  add column if not exists network_label text not null default 'BSC (BNB Smart Chain)',
   add column if not exists wallet_address text,
   add column if not exists receiving_address text,
   add column if not exists tx_hash text,
+  add column if not exists status text not null default 'pending',
   add column if not exists credited boolean not null default false,
   add column if not exists verification_expires_at timestamptz default (now() + interval '5 minutes'),
   add column if not exists idempotency_key text,
   add column if not exists rejection_reason text,
   add column if not exists reviewed_by uuid references auth.users(id) on delete set null,
   add column if not exists reviewed_at timestamptz;
+
+alter table public.deposit_requests
+  alter column status set default 'pending',
+  alter column credited set default false;
 
 -- Backfill wallet_address / receiving_address & credited for legacy rows
 update public.deposit_requests
@@ -884,8 +891,9 @@ revoke all on function public.get_wallet_snapshot() from public, anon;
 grant execute on function public.get_wallet_snapshot() to authenticated;
 
 -- ============================================================================
--- 8. Reload PostgREST schema cache (fixes API DISABLED / stale schema errors)
+-- 8. Reload PostgREST schema cache (fixes PGRST204 / API DISABLED / stale cache)
 -- ============================================================================
+notify pgrst, 'reload config';
 notify pgrst, 'reload schema';
 
 -- ============================================================================
