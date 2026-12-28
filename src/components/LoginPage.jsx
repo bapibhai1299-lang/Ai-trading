@@ -14,7 +14,7 @@ import {
 import LineSpiral from './LineSpiral.jsx';
 import BrandLogo from './BrandLogo.jsx';
 import { useFunding } from '../context/FundingContext.jsx';
-import { supabase, getAuthRedirectUrl, ensureProfileRow, formatSupabaseError } from '../lib/supabase.js';
+import { supabase, getAuthRedirectUrl, ensureProfileRow, logBackendError } from '../lib/supabase.js';
 
 const BRAND_SPIRAL_COLORS = ['#f2f5ff', '#00E599', '#00B8FF'];
 
@@ -78,7 +78,13 @@ export default function LoginPage() {
       setSubmitting(false);
 
       if (signUpError) {
-        setError(signUpError.message);
+        logBackendError('signUp', signUpError);
+        const msg = String(signUpError.message || '').toLowerCase();
+        setError(
+          msg.includes('already registered') || msg.includes('already exists')
+            ? 'An account with this email already exists. Please sign in instead.'
+            : 'Could not create your account right now. Please check your details and try again.'
+        );
         return;
       }
 
@@ -113,6 +119,7 @@ export default function LoginPage() {
     setSubmitting(false);
 
     if (signInError) {
+      logBackendError('signInWithPassword', signInError);
       const msg = String(signInError.message || '').toLowerCase();
       if (msg.includes('invalid login credentials')) {
         setError('Invalid email or password. Please check your credentials and try again.');
@@ -121,11 +128,11 @@ export default function LoginPage() {
       if (msg.includes('email not confirmed')) {
         setPendingResendEmail(cleanEmail);
         setInfoNotice(
-          'This account awaits email confirmation because "Confirm email" is enabled in Supabase Auth settings. You can resend the email below.'
+          'Please check your inbox for a confirmation link before signing in.'
         );
         return;
       }
-      setError(formatSupabaseError(signInError, 'Sign in failed.'));
+      setError('Could not sign in right now. Please try again in a moment.');
       return;
     }
 
@@ -153,7 +160,8 @@ export default function LoginPage() {
       redirectTo: getAuthRedirectUrl()
     });
     if (resetErr) {
-      setError(resetErr.message);
+      logBackendError('resetPasswordForEmail', resetErr);
+      setError('Could not send password reset instructions right now. Please try again.');
       return;
     }
     setInfoNotice('Password reset instructions sent to your email.');
@@ -170,7 +178,8 @@ export default function LoginPage() {
     });
     setResending(false);
     if (resendErr) {
-      setError(resendErr.message);
+      logBackendError('resend', resendErr);
+      setError('Could not resend the confirmation email right now. Please try again.');
       return;
     }
     setInfoNotice(`Confirmation email resent to ${pendingResendEmail}.`);

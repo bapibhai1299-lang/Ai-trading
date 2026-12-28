@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Send, CheckCircle2, Mail, MessageSquare, User, ShieldCheck } from 'lucide-react';
-import { submitInquiry } from '../lib/supabase.js';
+import { submitInquiry, logBackendError } from '../lib/supabase.js';
 import { useFunding } from '../context/FundingContext.jsx';
 
 const TOPICS = [
@@ -55,8 +55,9 @@ export default function ContactInquirySection() {
     setSubmitting(false);
 
     if (dbError) {
-      setError(dbError.message || 'Could not send inquiry right now. Please try again.');
-      showToast('Failed to save inquiry. Please check your details.', 'rose');
+      logBackendError('submitInquiry', dbError);
+      setError('Could not send your inquiry right now. Please try again in a moment.');
+      showToast('Failed to send inquiry. Please try again.', 'rose');
       return;
     }
 

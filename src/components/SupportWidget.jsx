@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { MessageSquare, X, Sparkles, ArrowRight, Send, CheckCircle2 } from 'lucide-react';
 import { useFunding } from '../context/FundingContext.jsx';
-import { submitInquiry } from '../lib/supabase.js';
+import { submitInquiry, logBackendError } from '../lib/supabase.js';
 
 const QUICK_ANSWERS = [
   {
@@ -64,7 +64,8 @@ export default function SupportWidget() {
     setSending(false);
 
     if (dbError) {
-      setError(dbError.message || 'Could not submit inquiry.');
+      logBackendError('supportWidgetInquiry', dbError);
+      setError('Could not submit your inquiry right now. Please try again in a moment.');
       return;
     }
 

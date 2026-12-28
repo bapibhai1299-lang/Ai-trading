@@ -23,7 +23,8 @@ import {
   MIN_DEPOSIT_USD,
   formatCountdown,
   formatMoney,
-  getPlanForBalance
+  getPlanForBalance,
+  validateTxHash
 } from '../data/fundingData.js';
 
 const STATUS_BADGE = {
@@ -98,6 +99,11 @@ export default function DepositModal() {
     [networkId]
   );
 
+  const txValidation = useMemo(
+    () => validateTxHash(selectedNetwork.id, txHash, selectedNetwork.address),
+    [selectedNetwork.id, selectedNetwork.address, txHash]
+  );
+
   const activePending = submittedDep || pendingDeposit || null;
   const verifyRemainingSec = useMemo(() => {
     if (!activePending?.verification_expires_at) return 0;
@@ -129,6 +135,10 @@ export default function DepositModal() {
 
   const handleSentPayment = async (e) => {
     e.preventDefault();
+    if (!txValidation.valid) {
+      setError(txValidation.message);
+      return;
+    }
     setError('');
     setSubmitting(true);
     const res = await submitPendingDeposit({
@@ -142,8 +152,11 @@ export default function DepositModal() {
       setNowMs(Date.now());
       setStep(3);
     } else {
-      // NEVER fake a PENDING step when the Supabase insert fails — show exact error code & message
-      setError(res?.error || 'Failed to save deposit request in Supabase.');
+      // Never fake a PENDING countdown when submission fails — show clean user-friendly error only
+      setError(
+        res?.error ||
+          'Could not submit your deposit request right now. Please try again in a moment or contact support.'
+      );
     }
   };
 
@@ -418,7 +431,7 @@ export default function DepositModal() {
                   <p className="leading-relaxed">{selectedNetwork.warning}</p>
                 </div>
 
-                {/* Optional Tx Hash */}
+                {/* Optional Tx Hash with wallet-address paste protection */}
                 <div>
                   <label className="block text-xs font-mono text-coolGray mb-1.5">
                     Transaction Hash (Optional — you can submit before or after sending)
@@ -426,13 +439,27 @@ export default function DepositModal() {
                   <input
                     type="text"
                     value={txHash}
-                    onChange={(e) => setTxHash(e.target.value)}
+                    onChange={(e) => {
+                      setTxHash(e.target.value);
+                      if (error) setError('');
+                    }}
                     placeholder="Paste on-chain Tx hash / signature (optional)"
-                    className="w-full px-4 py-2.5 rounded-xl bg-[#070B13] border border-white/[0.12] focus:border-[#00E599] font-mono text-xs text-white placeholder:text-coolGray/45 outline-none"
+                    aria-invalid={!txValidation.valid}
+                    className={`w-full px-4 py-2.5 rounded-xl bg-[#070B13] border font-mono text-xs text-white placeholder:text-coolGray/45 outline-none transition-colors ${
+                      !txValidation.valid
+                        ? 'border-amber-400/70 focus:border-amber-400'
+                        : 'border-white/[0.12] focus:border-[#00E599]'
+                    }`}
                   />
-                  {error && (
+                  {!txValidation.valid && (
+                    <div className="mt-2 rounded-xl bg-amber-400/10 border border-amber-400/35 px-3 py-2 flex items-start gap-2 text-xs text-amber-200">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
+                      <span>{txValidation.message}</span>
+                    </div>
+                  )}
+                  {error && txValidation.valid && (
                     <div className="mt-3 rounded-xl bg-rose-500/15 border border-rose-500/40 px-3.5 py-2.5 text-xs font-mono text-rose-200 break-words">
-                      <p className="font-bold text-rose-300 mb-0.5">Deposit request not saved</p>
+                      <p className="font-bold text-rose-300 mb-0.5">Submission unsuccessful</p>
                       <p>{error}</p>
                     </div>
                   )}
@@ -440,8 +467,8 @@ export default function DepositModal() {
 
                 <button
                   type="submit"
-                  disabled={submitting}
-                  className="btn-shimmer w-full flex items-center justify-center gap-2 py-3.5 rounded-full bg-[#00E599] hover:bg-[#19f0a7] disabled:opacity-60 text-[#04110C] font-bold text-sm shadow-emerald-glow transition-all"
+                  disabled={submitting || !txValidation.valid}
+                  className="btn-shimmer w-full flex items-center justify-center gap-2 py-3.5 rounded-full bg-[#00E599] hover:bg-[#19f0a7] disabled:opacity-50 text-[#04110C] font-bold text-sm shadow-emerald-glow transition-all"
                 >
                   <ShieldCheck className="w-4 h-4" />
                   <span>{submitting ? 'Saving Deposit Request...' : "I've Sent Payment (Submit Request)"}</span>

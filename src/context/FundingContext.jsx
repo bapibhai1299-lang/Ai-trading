@@ -15,7 +15,8 @@ import {
   MIN_WITHDRAW_USD,
   getPlanById,
   getPlanForBalance,
-  validateCryptoAddress
+  validateCryptoAddress,
+  validateTxHash
 } from '../data/fundingData.js';
 import {
   supabase,
@@ -23,7 +24,7 @@ import {
   fetchWalletSnapshot,
   fetchMyDepositRequests,
   fetchMyWalletRow,
-  formatSupabaseError,
+  logBackendError,
   initFirstLoginBonusRpc,
   insertDepositRequestRow,
   startBotSessionRpc,
@@ -1036,6 +1037,12 @@ export function FundingProvider({ children }) {
 
       const net = CRYPTO_NETWORKS.find((n) => n.id === networkId) || CRYPTO_NETWORKS[0];
       const cleanTx = String(txHash || '').trim();
+      const txCheck = validateTxHash(net.id, cleanTx, net.address);
+      if (!txCheck.valid) {
+        showToast(txCheck.message, 'amber');
+        return { ok: false, error: txCheck.message };
+      }
+
       const targetPlan = getPlanForBalance(ledger.principalBalance + cleanAmt);
       const key =
         idempotencyKey ||
@@ -1056,12 +1063,13 @@ export function FundingProvider({ children }) {
       });
 
       if (error || !createdRow) {
-        const formattedErr = formatSupabaseError(
-          error,
-          'Could not save deposit request to Supabase. Check Data API and RLS settings.'
-        );
-        showToast(formattedErr, 'rose');
-        return { ok: false, error: formattedErr, rawError: error };
+        if (error) {
+          logBackendError('submitPendingDeposit', error);
+        }
+        const friendlyMsg =
+          'Could not submit your deposit request right now. Please try again in a moment or contact support.';
+        showToast(friendlyMsg, 'rose');
+        return { ok: false, error: friendlyMsg };
       }
 
       setLedger((prev) => ({
@@ -1077,7 +1085,7 @@ export function FundingProvider({ children }) {
             pair: 'DEPOSIT',
             route: net.label,
             spread: 'Pending review',
-            note: `$${cleanAmt.toLocaleString('en-US')} saved in deposit_requests (status: pending)${
+            note: `$${cleanAmt.toLocaleString('en-US')} deposit request submitted for review${
               cleanTx ? ` · ${cleanTx.slice(0, 12)}...` : ''
             }`,
             pnl: 0,
@@ -1105,7 +1113,8 @@ export function FundingProvider({ children }) {
         return;
       }
       if (!isMissingRpcError(error)) {
-        showToast(error?.message || 'Could not start session.', 'amber');
+        logBackendError('startNewSession', error);
+        showToast('Could not start your session right now. Please try again in a moment.', 'amber');
         return;
       }
       setRpcReady(false);
@@ -1267,8 +1276,11 @@ export function FundingProvider({ children }) {
         }
 
         if (!isMissingRpcError(error)) {
-          showToast(error?.message || 'Withdrawal failed.', 'rose');
-          return { ok: false, error: error?.message || 'Withdrawal failed.' };
+          logBackendError('requestWithdrawal', error);
+          const friendlyWdMsg =
+            'Could not submit your withdrawal request right now. Please try again in a moment or contact support.';
+          showToast(friendlyWdMsg, 'rose');
+          return { ok: false, error: friendlyWdMsg };
         }
         setRpcReady(false);
       }

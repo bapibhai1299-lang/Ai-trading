@@ -22,19 +22,22 @@ export function getAuthRedirectUrl() {
   return window.location.origin;
 }
 
-export function formatSupabaseError(err, fallback = 'Unexpected backend error.') {
-  if (!err) return fallback;
-  const code = err.code ? `[${err.code}] ` : '';
-  const msg = err.message || fallback;
-  const isSchemaCacheMiss =
-    err.code === 'PGRST204' ||
-    String(msg).toLowerCase().includes('schema cache');
-  const hint = err.hint
-    ? ` (${err.hint})`
-    : isSchemaCacheMiss
-    ? ' (Run supabase/migrations/20261226_guaranteed_deposit_logging_and_approval.sql in Supabase SQL Editor and reload PostgREST schema cache.)'
-    : '';
-  return `${code}${msg}${hint}`;
+export function logBackendError(scope, err) {
+  if (!err) return;
+  console.error(`[FundingAI ${scope}]`, {
+    code: err.code || null,
+    message: err.message || String(err),
+    details: err.details || null,
+    hint: err.hint || null
+  });
+}
+
+// Always returns a clean, user-safe message — never exposes error codes, table/column names, SQL paths, or stack traces
+export function getUserFriendlyError(err, fallback = 'Something went wrong. Please try again in a moment or contact support.') {
+  if (err) {
+    logBackendError('operation', err);
+  }
+  return fallback;
 }
 
 export async function getCurrentUserId() {
@@ -148,12 +151,7 @@ export async function insertDepositRequestRow({
     .single();
 
   if (error) {
-    console.error('[FundingAI deposit_requests INSERT failed]', {
-      code: error.code,
-      message: error.message,
-      details: error.details,
-      hint: error.hint
-    });
+    logBackendError('deposit_requests INSERT', error);
   }
 
   return { data, error };

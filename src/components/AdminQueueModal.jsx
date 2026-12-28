@@ -6,7 +6,7 @@ import {
   listPendingDepositsAdminRpc,
   approveDepositRpc,
   rejectDepositRpc,
-  formatSupabaseError
+  logBackendError
 } from '../lib/supabase.js';
 import { formatCountdown, formatMoney } from '../data/fundingData.js';
 
@@ -24,7 +24,8 @@ export default function AdminQueueModal() {
     const { data, error: err } = await listPendingDepositsAdminRpc();
     setLoading(false);
     if (err) {
-      setError(formatSupabaseError(err, 'Unable to load pending deposit queue.'));
+      logBackendError('listPendingDepositsAdmin', err);
+      setError('Unable to load pending deposit queue right now. Please try again.');
       return;
     }
     setRows(Array.isArray(data) ? data : []);
@@ -49,7 +50,8 @@ export default function AdminQueueModal() {
     const { error: err } = await approveDepositRpc(dep.id);
     setBusyId(null);
     if (err) {
-      const msg = formatSupabaseError(err, 'Approval failed.');
+      logBackendError('approveDeposit', err);
+      const msg = 'Could not approve this deposit right now. Please try again.';
       setError(msg);
       showToast(msg, 'rose');
       return;
@@ -64,7 +66,8 @@ export default function AdminQueueModal() {
     const { error: err } = await rejectDepositRpc(dep.id, 'Transfer not found on-chain');
     setBusyId(null);
     if (err) {
-      const msg = formatSupabaseError(err, 'Rejection failed.');
+      logBackendError('rejectDeposit', err);
+      const msg = 'Could not reject this deposit right now. Please try again.';
       setError(msg);
       showToast(msg, 'rose');
       return;

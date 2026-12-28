@@ -304,6 +304,64 @@ export function validateCryptoAddress(networkId, address) {
   return { valid: true, message: '' };
 }
 
+const TX_HASH_PATTERNS = {
+  bsc: /^0x[a-fA-F0-9]{64}$/,
+  eth: /^0x[a-fA-F0-9]{64}$/,
+  arb: /^0x[a-fA-F0-9]{64}$/,
+  base: /^0x[a-fA-F0-9]{64}$/,
+  trx: /^[a-fA-F0-9]{64}$/,
+  btc: /^[a-fA-F0-9]{64}$/,
+  sol: /^[1-9A-HJ-NP-Za-km-z]{64,100}$/
+};
+
+export function validateTxHash(networkId, txHash, receivingAddress = '') {
+  const trimmed = String(txHash || '').trim();
+  // Transaction hash is optional — blank is valid
+  if (!trimmed) {
+    return { valid: true, message: '' };
+  }
+
+  const lower = trimmed.toLowerCase();
+  const matchesReceiving =
+    (receivingAddress && lower === String(receivingAddress).trim().toLowerCase()) ||
+    CRYPTO_NETWORKS.some((n) => lower === n.address.toLowerCase());
+
+  if (matchesReceiving) {
+    return {
+      valid: false,
+      message:
+        'That looks like our receiving wallet address, not a transaction hash. Paste your transaction hash/signature from your wallet, or leave this field blank.'
+    };
+  }
+
+  // Catch users pasting any wallet address (EVM, Tron, BTC, or Solana) into Tx Hash
+  const matchesAnyWalletAddress = CRYPTO_NETWORKS.some((n) => n.pattern.test(trimmed));
+  if (matchesAnyWalletAddress) {
+    return {
+      valid: false,
+      message:
+        'That looks like a wallet address instead of a transaction hash. Paste a valid transaction hash/signature, or leave this field blank.'
+    };
+  }
+
+  const net = CRYPTO_NETWORKS.find((n) => n.id === networkId);
+  const pattern = TX_HASH_PATTERNS[networkId];
+  if (pattern && !pattern.test(trimmed)) {
+    const formatHint =
+      networkId === 'sol'
+        ? 'a valid Solana signature (64–100 base58 characters)'
+        : networkId === 'trx' || networkId === 'btc'
+        ? `a valid 64-character hex ${net?.symbol || ''} transaction hash`
+        : `a valid ${net?.symbol || ''} transaction hash starting with 0x (66 characters)`;
+    return {
+      valid: false,
+      message: `Please enter ${formatHint}, or leave this field blank.`
+    };
+  }
+
+  return { valid: true, message: '' };
+}
+
 export const INITIAL_SPREADS = [
   {
     id: 'sol',
